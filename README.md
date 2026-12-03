@@ -121,3 +121,8 @@ your per-cluster clone.
 - Rebuilding never deletes `ocp/`; it is moved to `ocp-<timestamp>/`.
 - Secrets are read from files at the moment they are needed and are never printed, templated or
   written outside `tmp/` and `ocp/`.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE). Provided as is, without warranty: several targets
+power-cycle machines and wipe disks, and what they act on is whatever your `cluster.env` names.

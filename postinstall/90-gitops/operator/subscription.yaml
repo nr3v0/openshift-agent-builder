@@ -1,0 +1,12 @@
+# No channel: OLM follows the package's default channel ("latest"). The operator creates the default
+# ArgoCD instance openshift-gitops in namespace openshift-gitops.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: openshift-gitops-operator
+  namespace: openshift-gitops-operator
+spec:
+  name: openshift-gitops-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic

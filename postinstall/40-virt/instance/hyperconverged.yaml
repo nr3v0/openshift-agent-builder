@@ -1,0 +1,8 @@
+# The defaults, on purpose. Tune for your workload in your GitOps repository, not here: this file
+# only has to get OpenShift Virtualization running.
+apiVersion: hco.kubevirt.io/v1beta1
+kind: HyperConverged
+metadata:
+  name: kubevirt-hyperconverged
+  namespace: openshift-cnv
+spec: {}

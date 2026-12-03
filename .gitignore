@@ -1,0 +1,21 @@
+# Installer working directory: kubeconfig, kubeadmin password, rendered configs with the pull secret
+ocp/
+ocp-*/
+# Downloaded clients (make clients)
+bin/
+# Rendered configs, oc-mirror workspace
+tmp/
+# Secrets
+secrets.env
+*.htpasswd
+*kubeconfig*
+*kubeadmin-password*
+# Installer and boot artifacts wherever they land
+.openshift_install*
+*.iso
+boot-artifacts/
+# Workstation noise
+.zsh_history
+.bash_history
+*.swp
+.DS_Store

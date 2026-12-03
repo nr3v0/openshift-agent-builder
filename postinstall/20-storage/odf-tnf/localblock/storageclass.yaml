@@ -1,0 +1,8 @@
+# Static local block storage for the OSDs on a two-node cluster. No Local Storage Operator:
+# scripts/day2-storage.sh creates one PV per data device from pv.yaml.tpl.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: localblock
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer

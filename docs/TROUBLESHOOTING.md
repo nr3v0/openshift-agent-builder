@@ -1,0 +1,185 @@
+# Troubleshooting
+
+Ordered the way the flow runs. Most entries were learned the slow way.
+
+## Rendering
+
+**`render: <template>: not set: NAME`**
+A variable the template uses is unset or empty. For `H_NAME`, the host block lacks `BMnn_NAME`
+for the chosen layout (a bond layout needs `MAC_2`, `slb-vlan` needs `NIC_1`/`NIC_2`).
+
+**Values with strange trailing spaces; `mkdir: cannot create directory '/ocp'`**
+A line in `cluster.env` ends in blanks or has a comment after the value. Make keeps that
+whitespace. `make validate` points at the lines.
+
+**`TOPOLOGY=x needs ...; the BMnn blocks define ...`**
+The declared topology and the roles disagree. Either a block is missing or has the wrong
+`BMnn_ROLE`, or `TOPOLOGY` is wrong. See TOPOLOGIES.md.
+
+**`by-id is not accepted as deviceName`**
+`rootDeviceHints.deviceName` must be a kernel name. Use `BMnn_ROOT_SERIAL` or `BMnn_ROOT_WWN`.
+
+**A password with `$` or `#` does not work**
+It should be in `secrets.env`, which is read literally (no quoting, no escaping needed). In
+`cluster.env` Make would have interpreted it.
+
+## Building
+
+**`openshift-install` version does not match `RELEASE_VERSION`**
+`make clients`. A stray installer earlier on `PATH` is the usual cause; `bin/` wins inside make.
+
+**`agent create image` complains that install-config.yaml is missing**
+Something ran `agent create cluster-manifests` in `ocp/`, which consumes the configs. Run
+`make agent-image` again; it restages them.
+
+**The installer rejects `additionalTrustBundle`**
+The file is not a PEM certificate (often a DER file or a chain with stray text).
+
+## Booting
+
+**The node boots the ISO but installs an old configuration**
+The BMC kept the previous image. Eject, insert, check: `make bmc-media-status`.
+`make bmc-boot-iso` does the eject itself. Also check that `ISO_URL` is not served from a cache.
+
+**The BMC refuses the one-time boot override**
+Some BMCs reject boot settings while the host is in POST. Power the host off, set the override,
+power on. Some also reject `BootSourceOverrideMode`; leave `BOOT_MODE` unset.
+
+**The BMC cannot mount the image**
+From the BMC's point of view: is `ISO_URL` reachable (routing, firewall, name resolution - use an
+IP address), is it plain HTTP or a certificate the BMC accepts, does the server support range
+requests? `make publish-iso` verifies the URL from the workstation only.
+
+**The node never reaches the network (no ssh, nothing in the rendezvous host's log)**
+Wrong MAC, wrong VLAN, LACP not negotiated, or wrong `MACHINE_PREFIX`/`GATEWAY`. Build a debug
+ISO with `make iso-password`, boot it, log in as `core` on the console and look:
+`ip -br addr`, `nmcli`, `journalctl -u NetworkManager`, `cat /proc/net/bonding/bond0`.
+
+**LACP bond never comes up in the installer**
+The switch suspends ports that send no LACPDUs. Enable LACP fallback / "no lacp suspend-individual"
+on the port-channel, or the node cannot even PXE or reach the rendezvous host.
+
+**The installer picked the wrong disk, or "no eligible disks"**
+The serial/WWN does not match what the kernel reports (RAID controllers present virtual disks with
+their own identifiers). Check with `lsblk -dno NAME,SERIAL,WWN,SIZE` from the debug ISO.
+
+**A previous installation interferes (old LVM, Ceph or RAID signatures)**
+Wipe the disks. From the debug ISO: `wipefs -af /dev/disk/by-id/...` and
+`sgdisk --zap-all`. Ceph OSD disks additionally need their first megabytes zeroed
+(`scripts/wipe-disk.sh` does all of it).
+
+## Installing
+
+**Where to look**
+`make agent-logs` follows the installer services on the rendezvous host. On any node:
+`ssh core@<node>` then `journalctl -u agent`, `sudo crictl ps`. Once the API is up: `make status`.
+
+**Hosts register but validation fails**
+The agent UI/log lists the reason per host: NTP not synchronised (check `NTP_SERVERS`
+reachability), DNS not resolving `api-int`, addresses not in `MACHINE_NETWORK_CIDR`, MTU
+mismatch between hosts (a jumbo ping fails), duplicate hostname.
+
+**`wait-for bootstrap-complete` times out**
+Almost always DNS (`make dns-check`), time, or a VIP that is already in use on the network
+(`arping` it before installing).
+
+**Nodes stay `NotReady` after install-complete, or a node added later never joins**
+Pending certificate requests: `make csr`.
+
+**`wait-for install-complete` times out with operators still progressing**
+Often just slow hardware. `make status` and wait; the command can be re-run and resumes.
+
+**`oc` talks to the wrong cluster / "certificate signed by unknown authority"**
+Inside make, `KUBECONFIG` is this clone's. In your own shell:
+`export KUBECONFIG=$PWD/ocp/auth/kubeconfig`.
+
+## Two-node with fencing
+
+**Fencing devices not created / `pcs stonith status` empty**
+The credentials or address in the install config were wrong. Compare `BMnn_BMC_ADDRESS` with the
+BMC's actual Redfish system path (`make bmc-status` proves address and credentials from the
+workstation), and confirm the node can reach the *peer's* BMC:
+`make ssh NODE=node1` then `curl -sk https://<peer bmc>/redfish/v1/`.
+
+**`pcs` commands fail with a permission or "haclient" error right after boot**
+Pacemaker is still starting. Retry after a minute.
+
+**`fencing-test` powers the node off and it does not come back**
+Check the BMC's power-restore policy and that the stonith action is reboot, then power it on:
+`make bmc-on NODE=...`. Find the cause before going to production.
+
+**After a power outage neither node starts etcd**
+Start the node that went down last first and give Pacemaker time. `make tnf-status` works over
+ssh without the API.
+
+**A recovered node shows as etcd learner**
+Normal; it is promoted when caught up.
+
+## balance-slb
+
+**After the pivot a node has no network**
+Console in. `ovs-vsctl show`, `nmcli con`, `journalctl -u nmstate-configuration` (the service
+that applies `/etc/nmstate/openshift/*.yml`). Usual causes: a NIC name that does not exist, or the
+wrong VLAN. With `SLB_PIVOT=day2` only the first node is affected; fix the env file, delete the
+MachineConfig (`oc delete mc 10-br-ex-master`), and the node is reverted on its next reboot.
+
+**Bond is up but one member is not a physical NIC**
+`make slb-check` reports it. `BMnn_NIC_x` is misspelled; OVS created an internal port instead.
+Correct the name, re-render, re-apply.
+
+**Intermittent packet loss to some destinations**
+The switch ports are in a port-channel. They must be independent.
+
+**Switch log full of MAC-flap messages**
+Expected with balance-slb. Make sure the switch does not err-disable the ports because of it.
+
+## Storage
+
+**StorageCluster stays `Progressing`, no OSD pods**
+Nodes not labelled `cluster.ocs.openshift.io/openshift-storage` (the script labels them; a
+hand-applied StorageCluster does not), or the disks are not empty (`make storage-wipe` needs the
+StorageCluster deleted first), or `ODF_OSD_SIZE` is larger than the devices.
+
+**Fewer `localblock` PVs than disks**
+A device path is wrong or the disk has a filesystem signature. Check the diskmaker pods in
+`openshift-local-storage`.
+
+**Two-node ODF: `drbd-setup` times out**
+The initial DRBD synchronisation of a large partition outlasts the wait. Watch
+`make storage-status` until both sides are `UpToDate`, then `make storage` again.
+
+**Two-node ODF: the DRBD module build fails to push its image**
+The build pushes to the internal registry, which the setup puts on `emptyDir`. If you had already
+moved the registry to a PVC that is not yet usable, the push fails. Run `storage` before `registry`.
+
+**LVMCluster not Ready: device not found or in use**
+The by-id path belongs to another node (fine with several nodes, the script uses optional paths)
+or the disk has old signatures. `oc get lvmvolumegroupnodestatus -n openshift-lvm-storage -o yaml`
+names the device and the reason.
+
+**Registry pod Pending after `make registry`**
+The PVC is unbound: with a `WaitForFirstConsumer` class that is normal until the pod schedules;
+otherwise the StorageClass cannot provide the requested access mode. Set `REGISTRY_ACCESS_MODE`.
+
+## Day 2 in general
+
+**`no matches for kind ...` when applying an instance**
+The operator's CRD is not there yet. The targets wait for it; if you apply by hand, wait for the
+ClusterServiceVersion to reach `Succeeded`.
+
+**An operator Subscription has no InstallPlan / "constraints not satisfiable"**
+Two OperatorGroups in the namespace, a package name that does not exist in this release's
+catalog, or (disconnected) a dependency missing from the mirror.
+`oc get subscription,installplan,csv -n <namespace>` and the Subscription's status conditions.
+
+**A MachineConfig change is "stuck"**
+`oc get mcp`; a degraded pool names the node, and
+`oc logs -n openshift-machine-config-operator -l k8s-app=machine-config-daemon --field-selector spec.nodeName=<node>`
+names the reason. On two-node and single-node clusters check that a pod disruption budget is not
+blocking the drain.
+
+**Argo CD cannot create cluster-scoped resources**
+`GITOPS_CLUSTER_ADMIN=yes` and `make gitops` again.
+
+**Argo CD login does not show admin rights**
+Group membership is read at login. `make cluster-admins`, then log out of Argo CD and in again.

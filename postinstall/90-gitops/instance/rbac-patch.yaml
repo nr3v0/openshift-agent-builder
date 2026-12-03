@@ -1,0 +1,10 @@
+# Merge patch for ArgoCD/openshift-gitops: members of the OpenShift group cluster-admins
+# (make cluster-admins) are Argo CD admins. The first line is the operator's default.
+# Groups are read at Argo CD login, so log out and back in after changing a group.
+spec:
+  rbac:
+    defaultPolicy: ""
+    scopes: "[groups]"
+    policy: |
+      g, system:cluster-admins, role:admin
+      g, cluster-admins, role:admin

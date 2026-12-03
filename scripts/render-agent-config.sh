@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# render-agent-config.sh <output file>
+#
+# agent-config.yaml = templates/agent-config.yaml.tpl (header) + one host fragment per BMnn block
+# (render-hosts.sh --layout). Lists and optional keys are then set with yq, because envsubst can
+# neither loop nor omit a key:
+#   NTP_SERVERS              space-separated -> additionalNTPSources (omitted when empty)
+#   NAMESERVERS              space-separated -> dns-resolver.config.server of every static host
+#   SEARCH_DOMAINS           space-separated -> dns-resolver.config.search (omitted when empty)
+#   MINIMAL_ISO              true|false      -> minimalISO (omitted when empty)
+#   BOOT_ARTIFACTS_BASE_URL  -> bootArtifactsBaseURL (PXE only, omitted when empty)
+
+set -o errexit -o nounset -o pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+TEMPLATE_DIR="${TEMPLATE_DIR:-$here/../templates}"
+out="${1:?usage: render-agent-config.sh <output file>}"
+
+umask 077
+{ "$here/render.sh" "$TEMPLATE_DIR/agent-config.yaml.tpl"; "$here/render-hosts.sh" --layout; } > "$out"
+
+export NTP_SERVERS="${NTP_SERVERS:-}" NAMESERVERS="${NAMESERVERS:-}" SEARCH_DOMAINS="${SEARCH_DOMAINS:-}"
+list='split(" ") | map(select(. != ""))'
+
+if [ -n "$NTP_SERVERS" ]; then yq -i ".additionalNTPSources = (strenv(NTP_SERVERS) | $list)" "$out"; fi
+
+if [ "$(yq '[.hosts[] | select(.networkConfig | has("dns-resolver"))] | length' "$out")" -gt 0 ]; then
+  [ -n "$NAMESERVERS" ] || die "render-agent-config: NAMESERVERS is not set (needed by every static network layout)"
+  yq -i "(.hosts[].networkConfig | select(has(\"dns-resolver\")) | .[\"dns-resolver\"].config.server) = (strenv(NAMESERVERS) | $list)" "$out"
+  if [ -n "$SEARCH_DOMAINS" ]; then
+    yq -i "(.hosts[].networkConfig | select(has(\"dns-resolver\")) | .[\"dns-resolver\"].config.search) = (strenv(SEARCH_DOMAINS) | $list)" "$out"
+  fi
+fi
+
+case "${MINIMAL_ISO:-}" in
+  '') ;;
+  true|false) yq -i ".minimalISO = ${MINIMAL_ISO}" "$out" ;;
+  *) die "render-agent-config: MINIMAL_ISO must be true or false" ;;
+esac
+
+if [ -n "${BOOT_ARTIFACTS_BASE_URL:-}" ]; then
+  yq -i '.bootArtifactsBaseURL = strenv(BOOT_ARTIFACTS_BASE_URL)' "$out"
+fi

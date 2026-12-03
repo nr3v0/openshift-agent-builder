@@ -1,0 +1,116 @@
+# OpenShift agent-based install builder
+
+A Makefile, a handful of scripts and a set of templates that take you from one environment file to
+a running bare-metal OpenShift 5 cluster with its first day-2 components:
+
+```
+cluster.env ──▶ render + check ──▶ agent ISO / PXE ──▶ boot ──▶ monitor ──▶ day-2 baseline ──▶ Argo CD
+ make init       make configs        make agent-image    make bmc-boot-iso   make wait   make day2
+```
+
+It is a **starter you clone once per cluster**. You describe the cluster in `cluster.env`; nothing
+else needs editing for the supported cases.
+
+New here? Go to [QUICKSTART.md](QUICKSTART.md).
+
+## What it covers
+
+| Area | Choices |
+|---|---|
+| Topology (`TOPOLOGY`) | `sno` single node · `tnf` two-node with fencing · `tna` two-node with arbiter · `compact` three nodes · `ha` control plane plus workers |
+| Host networking (`NET_LAYOUT`) | `bond-lacp-vlan` · `bond` · `slb-vlan` (OVS balance-slb) · `single-static` · `single-static-vlan` · `single-dhcp`, selectable per host |
+| Boot delivery | ISO copied to a web directory · Redfish virtual media · PXE artifacts · ISO with a console password for debugging |
+| Install-time manifests (`DAY0_MANIFESTS`) | chrony · cluster network MTU · separate `/var` · spare partition · your own files in `custom-openshift/` |
+| Storage (`STORAGE`) | `lvms` · `odf` (3+ nodes) · `odf-tnf` (two-node, DRBD) · `none` |
+| Day 2 | NMState · storage · image registry · OpenShift Virtualization · htpasswd login · OpenShift GitOps with a root Application pointing at your repository |
+| Disconnected | mirror with oc-mirror v2, `imageDigestSources` and CA in the install config, generated cluster resources applied at install time |
+
+Not covered: dual-stack or IPv6-only networking, cloud platforms, the Assisted Installer service,
+adding nodes to an existing cluster. See [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md).
+
+## Prerequisites
+
+- A Linux workstation with `make` (GNU Make 4+), `bash`, `curl`, `jq`, `envsubst` (gettext), `dig`,
+  `openssl`, `ssh`; `nmstatectl` recommended (local validation of network configs); `podman` or
+  `coreos-installer` only for `make iso-password`.
+- `make clients` downloads the rest into `bin/`: `openshift-install`, `oc`, `butane`, `yq`.
+- A pull secret from <https://console.redhat.com/openshift/install/pull-secret> and an SSH key pair.
+- DNS records for `api`, `api-int`, `*.apps` and every node, and unused addresses for the two VIPs
+  (not for single node). `make dns-check` verifies them.
+- Somewhere the machines can boot the ISO from: a web server the BMCs can reach, a PXE server, or
+  a USB stick.
+
+## The flow
+
+```sh
+make init EXAMPLE=compact      # cluster.env + secrets.env from examples/
+$EDITOR cluster.env            # every CHANGEME must go
+make clients                   # release-matched tools into bin/
+make validate dns-check        # preflight: files, tools, DNS
+make validate-manifests        # render, check, and let openshift-install judge the result
+make agent-image publish-iso   # build the ISO, copy it to ISO_PUBLISH_DIR
+make bmc-boot-iso NODE=master1 CONFIRM=yes     # per node - or boot them your own way
+make wait                      # bootstrap-complete, then install-complete
+make status
+make day2                      # nmstate, storage, registry, gitops (the DAY2 list)
+```
+
+`make help` lists every target, grouped in this order. `make showconfig` prints the configuration
+the Makefile sees, without reading a secret.
+
+## Layout
+
+```
+Makefile                 target graph and order of operations; logic is in scripts/
+cluster.env.example      reference for every variable
+examples/                working env files: sno, tnf, tna, compact, ha-workers
+secrets.env.example      BMC credentials (the real secrets.env is gitignored)
+templates/
+  install-config.yaml.tpl, agent-config.yaml.tpl   the parts every cluster shares
+  hosts/                 one agent-config host stanza per network layout
+  day0/                  opt-in install-time manifests (Butane and YAML)
+  nmstate-balance-slb.yml.tpl                      br-ex on an OVS balance-slb bond
+  mirror/                oc-mirror ImageSetConfiguration
+custom-openshift/        your own install-time manifests, copied as they are
+scripts/                 rendering, checks, client download, Redfish, storage, registry
+postinstall/             day-2 baseline, numbered in apply order
+docs/                    why it is built and ordered this way
+bin/ ocp/ tmp/           generated; gitignored
+```
+
+## Where things end up
+
+| Path | Contents | Keep? |
+|---|---|---|
+| `tmp/<cluster>/ocp/` | rendered `install-config.yaml` and `agent-config.yaml` (with the pull secret) | disposable, re-rendered every time |
+| `ocp/` | installer state, the ISO, **`auth/kubeconfig` and `auth/kubeadmin-password`** | yes, it is the only copy; back it up outside the clone |
+| `ocp-<timestamp>/` | the previous `ocp/`, moved aside when you rebuild | until you are sure |
+| `bin/` | downloaded clients | disposable |
+
+All four are gitignored. `cluster.env` is not: it holds no secrets and is meant to be committed in
+your per-cluster clone.
+
+## Documentation
+
+| Document | Answers |
+|---|---|
+| [QUICKSTART.md](QUICKSTART.md) | How do I get a cluster, step by step? |
+| [docs/DESIGN.md](docs/DESIGN.md) | Why is it put together this way? |
+| [docs/ORDERING.md](docs/ORDERING.md) | Why does each step come before the next? |
+| [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md) | What does it take for granted, and what has not been tested? |
+| [docs/OPINIONS.md](docs/OPINIONS.md) | Which choices are opinions, and how do I change them? |
+| [docs/TOPOLOGIES.md](docs/TOPOLOGIES.md) | What does each `TOPOLOGY` generate and require? |
+| [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md) | Which `NET_LAYOUT` fits my switch ports? What is balance-slb? |
+| [docs/DAY2.md](docs/DAY2.md) | What does each day-2 target do, and what is left to GitOps? |
+| [docs/DISCONNECTED.md](docs/DISCONNECTED.md) | How do I install from a mirror registry? |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | It did not work. Now what? |
+
+## Safety rails
+
+- Targets that power-cycle a machine, wipe a disk or reconfigure node networking refuse to run
+  without `CONFIRM=yes` on the command line.
+- `KUBECONFIG` is pinned to `ocp/auth/kubeconfig`. A kubeconfig exported in your shell for another
+  cluster is ignored.
+- Rebuilding never deletes `ocp/`; it is moved to `ocp-<timestamp>/`.
+- Secrets are read from files at the moment they are needed and are never printed, templated or
+  written outside `tmp/` and `ocp/`.

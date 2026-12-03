@@ -1,0 +1,93 @@
+# Topologies
+
+`TOPOLOGY` in `cluster.env` declares what you are building. The roles in the `BMnn` blocks must
+agree with it; `make configs` stops if they do not.
+
+| `TOPOLOGY` | masters | arbiter | workers | platform | VIPs | Survives |
+|---|---|---|---|---|---|---|
+| `sno` | 1 | 0 | 0 | `none` | no | nothing; it is one machine |
+| `tnf` | 2 | 0 | 0 | `baremetal` | yes | one node, by power-fencing the other |
+| `tna` | 2 | 1 | 0 | `baremetal` | yes | one node, with the arbiter keeping quorum |
+| `compact` | 3 | 0 | 0 or 1 | `baremetal` | yes | one node |
+| `ha` | 3 to 5 | 0 | 2 or more | `baremetal` | yes | one control-plane node (two with five), plus workers |
+
+`PLATFORM=none` may be set for `tna`, `compact` and `ha`: no VIPs are configured and you provide an
+external load balancer for the API and ingress.
+
+## sno: single-node OpenShift
+
+- `platform: none`; the node's own address serves API and ingress. Point `api`, `api-int` and
+  `*.apps` at it. `VIP_API`/`VIP_INGRESS` are not used.
+- `AGENT_RENDEZVOUS_IP` is the node's address.
+- Updates and MachineConfig changes mean downtime; there is no second node to drain to.
+- Storage: `lvms` on a second disk, or on a `spare-partition` of the boot disk.
+
+## tnf: two-node with fencing
+
+Two control-plane nodes, no third machine. etcd runs under Pacemaker on the nodes. When the nodes
+lose sight of each other, the survivor must be *certain* the peer is down before continuing alone,
+so it powers the peer off through its BMC (fencing, STONITH). No fencing, no cluster.
+
+Required beyond the common settings:
+
+- `BMnn_BMC_ADDRESS` on both nodes, in the form the installer wants:
+  `redfish+https://<bmc>/redfish/v1/Systems/<id>`.
+- `BMC_USER` and `BMC_PASS` in `secrets.env`. They are written into the install config
+  (`controlPlane.fencing.credentials`) and from there into the cluster. Use a BMC account with
+  power-control rights, and expect to rotate it like any other credential the cluster holds.
+- `BMC_CERT_VERIFICATION=Disabled` unless the BMCs carry certificates the nodes trust.
+- **Each node must reach the other node's BMC** over the network. Verify from a node, not from the
+  workstation.
+
+After install, before any workload:
+
+```sh
+make tnf-status                               # nodes, etcd operator, pcs status
+make fencing-status                           # stonith devices (password masked)
+make fencing-test NODE=node2 CONFIRM=yes      # node1 power-cycles node2. Then the other way round.
+```
+
+Operating rules that differ from larger clusters:
+
+- One node down means no redundancy. Do maintenance one node at a time and wait for full recovery
+  (Pacemaker shows both nodes online, etcd has two voting members) before touching the other.
+- After a full shutdown, start the node that was shut down **last** first; it has the newest etcd
+  data.
+- A node that was fenced rejoins as a learner and is promoted when caught up. Give it minutes.
+- Storage is `odf-tnf` (Ceph with two-way replication and a DRBD-backed floating monitor) or
+  `lvms` per node without replication.
+
+## tna: two-node with arbiter
+
+Two full control-plane nodes plus a small **arbiter** node that runs etcd and a minimal set of
+control-plane components, and no workloads. Quorum is ordinary three-member etcd; no fencing.
+
+- Give the arbiter block `BMnn_ROLE=arbiter`. It can use a different network layout from the
+  masters (`BMnn_NET_LAYOUT=single-static` in the example: the masters are bonded, the arbiter has
+  one NIC).
+- The arbiter may be much smaller than the masters, but it needs a real disk with etcd-grade
+  latency and must sit in the same machine network.
+- The install config gets an `arbiter` machine pool with one replica.
+- Choose `tna` over `tnf` when a third small machine is cheaper than depending on BMC fencing;
+  choose `tnf` when there are truly only two machines.
+
+## compact: three nodes
+
+Three control-plane nodes that also run workloads. The straightforward highly available cluster.
+Zero or one worker blocks are accepted (more workers means you want `ha`).
+Storage: `odf` with a data disk in each node, or `lvms`.
+
+## ha: control plane plus workers
+
+Three to five control-plane nodes (`BMnn_ROLE` unset or `master`) and two or more workers
+(`BMnn_ROLE=worker`). Day-0 Butane manifests are rendered once per role present, so masters and
+workers each get their chrony and partition MachineConfigs; `spare-partition` applies to masters
+only.
+
+## Rules common to all multi-node topologies
+
+- `AGENT_RENDEZVOUS_IP` must be the address of a **master**. An arbiter or worker cannot host the
+  install service.
+- `VIP_API` and `VIP_INGRESS`: two unused addresses in the machine network, outside any DHCP
+  range, with `api`/`api-int` and `*.apps` pointing at them.
+- Hostnames, MACs and addresses must be unique; `check-config` verifies.

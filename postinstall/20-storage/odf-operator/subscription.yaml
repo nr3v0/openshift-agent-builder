@@ -1,0 +1,13 @@
+# No channel: OLM follows the package's default channel for this OpenShift release. Set ODF_CHANNEL
+# in cluster.env (for example stable-5.0) to pin it; scripts/day2-storage.sh then patches it in.
+# The two-node guide pins the channel, so examples/tnf.env does too.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: odf-operator
+  namespace: openshift-storage
+spec:
+  name: odf-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic

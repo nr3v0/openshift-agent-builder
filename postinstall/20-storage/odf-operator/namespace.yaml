@@ -1,0 +1,10 @@
+# Blank node selector: ODF pods must be schedulable on every storage node even if a cluster-wide
+# default node selector is ever set.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-storage
+  labels:
+    openshift.io/cluster-monitoring: "true"
+  annotations:
+    openshift.io/node-selector: ""

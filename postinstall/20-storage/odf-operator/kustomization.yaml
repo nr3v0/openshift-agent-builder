@@ -1,0 +1,8 @@
+# operatorgroup.yaml is NOT listed: a namespace must have exactly one OperatorGroup, and a console
+# install creates its own (openshift-storage-xxxxx). scripts/day2-storage.sh applies operatorgroup.yaml
+# only when openshift-storage has none.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - subscription.yaml

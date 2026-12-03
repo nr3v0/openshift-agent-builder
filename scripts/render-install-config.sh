@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+#
+# render-install-config.sh <output file>
+#
+# install-config.yaml = templates/install-config.yaml.tpl (what every cluster shares) + the parts
+# that depend on TOPOLOGY, applied with yq. One base template instead of one per topology, so a
+# fix to the shared part cannot be forgotten in a copy.
+#
+#   TOPOLOGY  masters  arbiter  workers  platform
+#   sno       1        0        0        none (always)
+#   tnf       2        0        0        baremetal + controlPlane.fencing.credentials
+#   tna       2        1        0        baremetal + arbiter machine pool
+#   compact   3        0        0-1      baremetal
+#   ha        3-5      0        2+       baremetal
+#
+# The declared TOPOLOGY is checked against the roles in the BMnn blocks: stating the intent and
+# deriving it are two views of the same fact, and a mismatch is a mistake worth stopping for.
+# PLATFORM=none overrides baremetal for tna/compact/ha (you then bring your own load balancer).
+#
+# Secrets are read here from files and set with yq strenv(), after templating. They never pass
+# through envsubst, need no YAML quoting, and never appear on a command line.
+
+set -o errexit -o nounset -o pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+TEMPLATE_DIR="${TEMPLATE_DIR:-$here/../templates}"
+out="${1:?usage: render-install-config.sh <output file>}"
+
+m=$(count_role master); a=$(count_role arbiter); w=$(count_role worker)
+bad() { die "TOPOLOGY=$TOPOLOGY needs $1; the BMnn blocks define $m master, $a arbiter, $w worker"; }
+case "${TOPOLOGY:?TOPOLOGY is not set (sno, tnf, tna, compact or ha)}" in
+  sno)     [ "$m" = 1 ] && [ "$a" = 0 ] && [ "$w" = 0 ] || bad "exactly 1 master" ;;
+  tnf)     [ "$m" = 2 ] && [ "$a" = 0 ] && [ "$w" = 0 ] || bad "exactly 2 masters" ;;
+  tna)     [ "$m" = 2 ] && [ "$a" = 1 ] && [ "$w" = 0 ] || bad "2 masters and 1 arbiter" ;;
+  compact) [ "$m" = 3 ] && [ "$a" = 0 ] && [ "$w" -le 1 ] || bad "3 masters and at most 1 worker" ;;
+  ha)      [ "$m" -ge 3 ] && [ "$m" -le 5 ] && [ "$a" = 0 ] && [ "$w" -ge 2 ] || bad "3 to 5 masters and 2 or more workers" ;;
+  *) die "TOPOLOGY=$TOPOLOGY is not one of sno, tnf, tna, compact, ha" ;;
+esac
+
+platform="${PLATFORM:-}"
+if [ "$TOPOLOGY" = sno ]; then
+  [ -z "$platform" ] || [ "$platform" = none ] || die "single-node OpenShift installs with platform none; remove PLATFORM=$platform"
+  platform=none
+fi
+platform="${platform:-baremetal}"
+
+umask 077
+"$here/render.sh" "$TEMPLATE_DIR/install-config.yaml.tpl" > "$out"
+yq -i ".controlPlane.replicas = $m | .compute[0].replicas = $w" "$out"
+
+if [ "$TOPOLOGY" = tna ]; then
+  yq -i '.arbiter = {"name": "arbiter", "architecture": .controlPlane.architecture, "hyperthreading": "Enabled", "platform": {}, "replicas": 1}' "$out"
+fi
+
+case "$platform" in
+  none) yq -i '.platform = {"none": {}}' "$out" ;;
+  baremetal)
+    : "${VIP_API:?VIP_API is not set (platform baremetal)}" "${VIP_INGRESS:?VIP_INGRESS is not set (platform baremetal)}"
+    export VIP_API VIP_INGRESS
+    yq -i '.platform = {"baremetal": {"apiVIPs": [strenv(VIP_API)], "ingressVIPs": [strenv(VIP_INGRESS)]}}' "$out" ;;
+  *) die "PLATFORM=$platform is not supported here (baremetal or none)" ;;
+esac
+
+if [ -n "${CPU_PARTITIONING_MODE:-}" ]; then
+  export CPU_PARTITIONING_MODE
+  yq -i '.cpuPartitioningMode = strenv(CPU_PARTITIONING_MODE)' "$out"
+fi
+
+if [ "$TOPOLOGY" = tnf ]; then
+  load_secrets
+  : "${BMC_USER:?BMC_USER is not set (${SECRETS_FILE:-secrets.env}) - TNF fencing needs it}" "${BMC_PASS:?BMC_PASS is not set (${SECRETS_FILE:-secrets.env})}"
+  export BMC_USER BMC_PASS
+  fencing=$(mktemp); trap 'rm -f "$fencing"' EXIT
+  "$here/render-hosts.sh" "$TEMPLATE_DIR/fencing-credential.yaml.tpl" master > "$fencing"
+  F="$fencing" yq -i '.controlPlane.fencing.credentials = load(strenv(F)) | .controlPlane.fencing.credentials[].username = strenv(BMC_USER) | .controlPlane.fencing.credentials[].password = strenv(BMC_PASS)' "$out"
+fi
+
+# Disconnected: the release payload only. Operator mirrors come from the IDMS/ITMS that oc-mirror
+# generates (make mirror-apply), so there is one generated source of truth for those.
+if [ -n "${MIRROR_REGISTRY:-}" ]; then
+  export MIRROR_RELEASE_IMAGES_REPO="${MIRROR_RELEASE_IMAGES_REPO:-$MIRROR_REGISTRY/openshift/release-images}"
+  export MIRROR_RELEASE_REPO="${MIRROR_RELEASE_REPO:-$MIRROR_REGISTRY/openshift/release}"
+  yq -i '.imageDigestSources = [
+    {"source": "quay.io/openshift-release-dev/ocp-release", "mirrors": [strenv(MIRROR_RELEASE_IMAGES_REPO)]},
+    {"source": "quay.io/openshift-release-dev/ocp-v4.0-art-dev", "mirrors": [strenv(MIRROR_RELEASE_REPO)]}]' "$out"
+fi
+
+bundle=""
+for f in "${CA_TRUST_BUNDLE_FILE:-}" "${MIRROR_CA_FILE:-}"; do
+  [ -n "$f" ] || continue
+  [ -r "$f" ] || die "CA file $f is not readable"
+  bundle+="$(cat "$f")"$'\n'
+done
+if [ -n "$bundle" ]; then B="$bundle" yq -i '.additionalTrustBundle = strenv(B)' "$out"; fi
+
+[ -r "${PULL_SECRET_FILE:?PULL_SECRET_FILE is not set}" ] || die "pull secret $PULL_SECRET_FILE is not readable"
+[ -r "${SSH_PUB_KEY_FILE:?SSH_PUB_KEY_FILE is not set}" ] || die "ssh public key $SSH_PUB_KEY_FILE is not readable"
+PS="$(jq -c . "$PULL_SECRET_FILE")" || die "$PULL_SECRET_FILE is not valid JSON"
+PS="$PS" SK="$(cat "$SSH_PUB_KEY_FILE")" yq -i '.pullSecret = strenv(PS) | .sshKey = strenv(SK)' "$out"
+
+# Escape hatch for anything this script does not model (proxy, capabilities, fips, ...).
+patch="${INSTALL_CONFIG_PATCH:-custom/install-config-patch.yaml}"
+if [ -r "$patch" ]; then
+  P="$patch" yq -i '. *= load(strenv(P))' "$out"
+  echo "✓ merged $patch" >&2
+fi

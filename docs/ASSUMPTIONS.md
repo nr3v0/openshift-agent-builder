@@ -1,0 +1,81 @@
+# Assumptions
+
+What the builder takes for granted. If one of these is not true for you, expect to adapt.
+
+## About the target
+
+- **OpenShift 5.0, agent-based installer, bare metal** (or virtual machines that look like bare
+  metal). `agent-config.yaml` is `v1beta1`. Field names used for the arbiter pool, fencing
+  credentials, `imageDigestSources` and the customised `br-ex` were checked against the 5.0
+  documentation.
+- **x86_64 nodes.** `ARCHITECTURE=arm64` is plumbed through (client download, ISO name, install
+  config) but has not been exercised.
+- **IPv4 single-stack.** IPv6 is switched off on node interfaces. Dual-stack would need a second
+  set of network variables, VIP pairs and address blocks in every host layout; it is future work.
+- **One machine network.** All nodes and both VIPs are in `MACHINE_NETWORK_CIDR` with one gateway.
+  Platform `baremetal` requires the VIPs and the control-plane nodes in one layer-2 segment.
+- **At most two uplinks per node are described** for the install. More NICs, storage networks and
+  VM bridges are day-2 work (NMState).
+- **Up to 32 hosts**, `BM01` to `BM32`. The limit is one line in the Makefile and in
+  `scripts/lib.sh`.
+- **The install disk is identifiable** by serial or WWN and is the same partition layout for all
+  nodes of a role when day-0 partition manifests are used.
+
+## About your site
+
+- **DNS exists first**: `api`, `api-int`, `*.apps`, and forward plus reverse records for nodes.
+  Nodes take their hostname from `agent-config.yaml`, but several components still do reverse
+  lookups.
+- **NTP is reachable from the nodes** at first boot.
+- **The workstation can reach the node network** (ssh to nodes for `agent-logs`, `tnf-status`;
+  the API for everything after install) and, for `bmc-*` targets, the BMC network.
+- **BMCs speak Redfish** and can fetch an ISO over HTTP(S) from a URL (`ISO_URL`). All BMCs of a
+  cluster share one username and password (`BMC_USER`/`BMC_PASS`).
+- **For two-node with fencing, each node can reach the *other* node's BMC** from the machine
+  network. The workstation reaching the BMCs proves nothing about that.
+- **Connected installs reach `quay.io` and `registry.redhat.io`** directly. A proxy is not
+  templated; add it with `INSTALL_CONFIG_PATCH` (a YAML file merged into the install config).
+- **Disconnected installs have a registry already running** with a CA you can provide. Installing
+  the mirror registry itself is out of scope.
+
+## About the workstation
+
+- Linux, GNU Make 4+, bash 4+, GNU coreutils and gettext. macOS will need GNU tools at least.
+- `yq` is mikefarah/yq v4 (the Python `yq` has a different language; `make validate` checks).
+- The clone lives on a filesystem with normal permissions (`tmp/` is made mode 700).
+
+## What has and has not been tested
+
+Verified while building this repository, without hardware:
+
+- every example env file renders, passes `check-config`, and is accepted by
+  `openshift-install agent create cluster-manifests` from release 5.0.1;
+- every host network layout passes `nmstatectl gc`; the balance-slb state does too;
+- every day-0 Butane template transpiles with `butane --strict`;
+- every `postinstall/` kustomization builds; the templated resources render;
+- broken env files fail with a message naming the problem (unset variable, wrong host count for
+  the topology, by-id as `deviceName`, MTU too large, duplicate address, leftover placeholder,
+  rendezvous address not a master, mirror missing from the pull secret);
+- `make clients` downloads the 5.0 tools.
+
+Carried over from clusters built with the predecessors of this builder, but **not re-run from this
+repository**:
+
+- ISO boot and a full install for single-node and two-node with fencing;
+- Redfish power and virtual media against Dell iDRAC9 and HPE iLO 5;
+- the two-node ODF flow (static PVs, DRBD, StorageCluster), LVMS, the registry move;
+- the balance-slb pivot as a day-2 MachineConfig.
+
+Not tested at all, written from the documentation:
+
+- two-node with arbiter beyond config validation;
+- `SLB_PIVOT=day0` (documented as an install-time manifest, not tried here);
+- `STORAGE=odf` through this script (Local Storage `LocalVolume` then StorageCluster);
+- PXE boot end to end; `make iso-password` against a 5.0 ISO;
+- `make mirror` / `make mirror-apply` against a real registry; the operator list in
+  `templates/mirror/imageset-config.yaml.tpl` comes from a 4.x mirror and package names may have
+  changed in 5.0;
+- BMCs other than the two above. Expect to adjust `BMnn_VMEDIA`, and possibly `BOOT_MODE`.
+
+Treat the first install from a fresh clone as the test it is: `make validate-manifests`, read the
+rendered configs, and keep a console on the first node.

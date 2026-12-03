@@ -1,0 +1,138 @@
+# Day 2
+
+Two stages:
+
+1. **A local baseline**, applied by this builder from `postinstall/`: what a cluster needs before a
+   GitOps controller can take over.
+2. **A hand-off** to Argo CD, which syncs everything else from *your* repository.
+
+```sh
+make day2             # runs the DAY2 list: nmstate storage registry gitops
+```
+
+`DAY2` in `cluster.env` changes the list; every entry is also a target on its own. All targets are
+idempotent: re-running after a failure continues.
+
+| Target | Directory | In default `DAY2` |
+|---|---|---|
+| `nmstate` | `10-nmstate/` | yes |
+| `storage` | `20-storage/` | yes (does nothing with `STORAGE=none`) |
+| `registry` | `30-registry/` | yes (does nothing without a StorageClass) |
+| `virt` | `40-virt/` | no |
+| `auth-htpasswd`, `cluster-admins` | `50-auth/` | no |
+| `gitops` | `90-gitops/` | yes |
+
+The numbers are the apply order; gaps leave room for your own.
+
+## nmstate
+
+Installs the Kubernetes NMState operator and an `NMState` instance. Nothing is configured with it
+here; it is the tool for additional node networks (`NodeNetworkConfigurationPolicy`), which belong
+in your GitOps repository.
+
+## storage
+
+Selected by `STORAGE`, on the disks listed in `BMnn_DATA_DEVICES` (`/dev/disk/by-id/...`, several
+per node separated by spaces).
+
+**Disks must be empty.** If they were used before: `make storage-wipe CONFIRM=yes` (through
+`oc debug`, on every listed device: signatures plus the first and last 32 MiB). It refuses once a
+StorageCluster or LVMCluster exists.
+
+### `lvms`
+
+LVM Storage operator in `openshift-lvm-storage`, one `LVMCluster` with a thin pool on the named
+devices, StorageClass `lvms-vg1` made default. Volumes are node-local: a pod is tied to the node
+its volume is on, and nothing is replicated. Right for single node; acceptable for small clusters
+whose workloads replicate themselves.
+
+A device may be a partition: add `spare-partition` to `DAY0_MANIFESTS` and use
+`BMnn_DATA_DEVICES=/dev/disk/by-partlabel/spare` to run LVMS on the rest of the boot disk.
+
+### `odf`
+
+For three or more storage nodes. Local Storage operator and a `LocalVolume` turn the named disks
+into `localblock` PVs; the ODF operator and a replica-3 `StorageCluster` consume them. The number
+of data devices must be a multiple of three, spread over at least three nodes. `ODF_OSD_SIZE` is
+the size of the smallest device. Default StorageClass becomes `ocs-storagecluster-ceph-rbd`;
+CephFS (`ocs-storagecluster-cephfs`) provides shared volumes.
+
+### `odf-tnf`
+
+For two-node with fencing. Steps, in the order the script takes them:
+
+1. ODF operator (channel pinned with `ODF_CHANNEL`).
+2. StorageClass `localblock` and one static PV per data device. No Local Storage operator.
+3. DRBD for the floating Ceph monitor: the script extracts `drbd-setup` from a ConfigMap the
+   operator ships and runs it against `ODF_MON_DEVICE`, a partition of equal size on both nodes
+   (create it at install time with the `spare-partition` day-0 manifest). The setup installs the
+   Kernel Module Management operator, builds the DRBD module in-cluster, and waits for the initial
+   synchronisation. **This can take longer than the script's patience on large partitions**; if it
+   times out, wait for the sync (`make storage-status`) and run `make storage` again.
+4. Node labels, then the `StorageCluster` (two-way replication, flexible scaling, object storage
+   off: it is not supported on two nodes).
+
+`make storage-status` shows the StorageCluster, mons and OSDs, and the DRBD state on both nodes.
+
+### `none`
+
+Nothing is installed. Bring a CSI driver through GitOps and set `REGISTRY_STORAGE_CLASS`, or
+leave the registry removed.
+
+## registry
+
+Puts the internal image registry on a PVC and sets it `Managed`.
+
+- StorageClass: `REGISTRY_STORAGE_CLASS`, else CephFS if ODF is there, else the default class.
+- Shared (RWX) volume: two replicas, rolling updates. RWO volume: one replica, `Recreate`.
+- No StorageClass at all: prints a note and changes nothing.
+
+## virt (optional)
+
+OpenShift Virtualization operator and a default `HyperConverged`. With ODF, waits for the
+virtualization-tuned RBD StorageClass and marks it the default for VM disks. Run it after
+`storage`. Not in the default list because not every cluster hosts VMs.
+
+## auth-htpasswd, cluster-admins (optional)
+
+```sh
+htpasswd -c -B users.htpasswd alice              # *.htpasswd is gitignored
+make auth-htpasswd HTPASSWD_FILE=users.htpasswd
+make cluster-admins CLUSTER_ADMIN_USERS="alice"
+```
+
+A local identity provider and a `cluster-admins` group bound to `cluster-admin`. The same group is
+given Argo CD admin by the `gitops` target. The OAuth patch replaces the list of identity
+providers: do not run it on a cluster that already has others. `kubeadmin` is left in place;
+remove it yourself once another admin login is proven.
+
+## gitops: the hand-off
+
+1. Installs OpenShift GitOps and waits for the default Argo CD instance.
+2. Maps the OpenShift group `cluster-admins` to Argo CD admin.
+3. `GITOPS_CLUSTER_ADMIN=yes`: grants the Argo CD application controller `cluster-admin`, which a
+   repository that manages operators, MachineConfigs or CRDs needs.
+4. `GITOPS_REPO_KEY_FILE`: creates a repository credential (SSH deploy key) for a private repo.
+5. `GITOPS_REPO_URL`: creates the root Application `<cluster>-root`, pointing at
+   `GITOPS_REPO_PATH` @ `GITOPS_REPO_REVISION`, automated sync with self-heal, **prune off**.
+
+Without `GITOPS_REPO_URL`, Argo CD is installed and nothing else happens.
+
+### What belongs in your repository, not here
+
+Everything after the baseline: more operators, NodeNetworkConfigurationPolicies and VM networks,
+`HyperConverged` tuning, identity providers, monitoring and logging configuration, alert routing,
+certificates, backup, your applications. A common shape is an "app of apps": the path the root
+Application points at contains `Application` or `ApplicationSet` manifests, one per component.
+
+Avoid managing the same object from both sides. If your repository takes over something the
+baseline created (the `StorageCluster`, the registry config), stop using the corresponding make
+target for that cluster.
+
+## After day 2
+
+- Back up `ocp/auth/`.
+- Replace the default ingress and API certificates.
+- Configure alert receivers; a cluster that cannot tell you it is unhealthy is not finished.
+- Schedule etcd backups.
+- `make status` should print no ❗ lines.

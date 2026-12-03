@@ -18,7 +18,7 @@ image="${COREOS_INSTALLER_IMAGE:-quay.io/coreos/coreos-installer:release}"
 if command -v coreos-installer >/dev/null; then
   ci() { (cd "$dir" && coreos-installer "$@"); }; p=.
 elif command -v podman >/dev/null; then
-  ci() { podman run --rm -v "$dir":/data:Z -w /data "$image" "$@"; }; p=.
+  ci() { podman run --rm --network=none -v "$dir":/data:Z -w /data "$image" "$@"; }; p=.
 else
   echo "iso-password: needs coreos-installer or podman" >&2; exit 1
 fi

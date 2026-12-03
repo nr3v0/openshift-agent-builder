@@ -75,6 +75,14 @@ Not tested at all, written from the documentation:
 - `make mirror` / `make mirror-apply` against a real registry; the operator list in
   `templates/mirror/imageset-config.yaml.tpl` comes from a 4.x mirror and package names may have
   changed in 5.0;
+- `make discover-live` on real hardware and through a BMC. The ISO build, the static network by
+  MAC (single NIC, bond, VLAN), the collection and the prompts were run against a KVM guest
+  booted from the generated ISO; the BMC boot and power-off steps reuse the Redfish targets and
+  were not run; LLDP, LACP and VLAN detection were tested against a simulated switch (crafted
+  frames into the guest's NICs), not a real one;
+- `make discover` against real hardware. It was tested against a mock Redfish service modelled
+  on iDRAC 9 and iLO 5 responses (including Smart Array and `BaseNetworkAdapters`); the IPMI path
+  only as far as its error handling;
 - BMCs other than the two above. Expect to adjust `BMnn_VMEDIA`, and possibly `BOOT_MODE`.
 
 Treat the first install from a fresh clone as the test it is: `make validate-manifests`, read the

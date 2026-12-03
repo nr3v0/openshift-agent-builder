@@ -14,7 +14,7 @@ wrong order. This document walks the flow and gives the reason for each position
    control plane tries to find `api-int`, half an hour in.
 
 3. **Disk identity before the env file is finished.** `rootDeviceHints` want a serial number or
-   WWN. Collect them (`make inventory`, or `lsblk` from a live boot) before the first build, or
+   WWN. Collect them (`make discover`, or `lsblk` from a live boot) before the first build, or
    you will build twice.
 
 ## Rendering and building

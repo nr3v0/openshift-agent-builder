@@ -5,6 +5,16 @@
 # Makefile from the env file. A slot exists when BMnn_HOSTNAME is set.
 
 die() { echo "❗$*" >&2; exit 1; }
+say() { echo "$*" >&2; }
+
+# ask <prompt> [default] - answer on stdout; the default on an empty answer or at end of input
+ask() {
+  local a=""
+  printf '%s%s: ' "$1" "${2:+ [$2]}" >&2
+  IFS= read -r a || true
+  [ -t 0 ] || echo >&2
+  printf '%s' "${a:-${2:-}}"
+}
 
 # host_ids - print every BMnn slot that has a hostname
 host_ids() {
@@ -60,4 +70,12 @@ load_secrets() {
     if [[ "$val" == \"*\" && ${#val} -ge 2 ]] || [[ "$val" == \'*\' && ${#val} -ge 2 ]]; then val="${val:1:-1}"; fi
     if [ -z "${!key:-}" ]; then export "$key=$val"; fi
   done < "$f"
+}
+
+# curl_user - a curl config line with the BMC credentials, for `curl -K -`. In a quoted curl config
+# value only backslash and double quote are special; both are escaped so any password survives.
+curl_user() {
+  local c="${BMC_USER}:${BMC_PASS}"
+  c="${c//\\/\\\\}"; c="${c//\"/\\\"}"
+  printf 'user = "%s"\n' "$c"
 }

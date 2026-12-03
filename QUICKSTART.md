@@ -57,7 +57,20 @@ Two values come from the hardware:
   `/dev/sda`: kernel names change between boots, and the installer will happily write to whichever
   disk is `sda` that day.
 
-If the machine has a BMC, `make inventory` (after step 3) reads both over Redfish.
+If the machine has a BMC, let it tell you. This lists the ports and disks, asks which to use and
+prints the block to paste (see [docs/DISCOVERY.md](docs/DISCOVERY.md)):
+
+```sh
+make discover BMC=<bmc address>
+```
+
+To have the machine itself confirm it before you install (interface names, disk paths, whether
+the switch ports do LACP and carry your VLAN, whether the gateway answers), boot it once from a
+live ISO. No DHCP needed; a report is saved under `tmp/<cluster>/discover/`:
+
+```sh
+make discover-live NODE=sno CONFIRM=yes
+```
 
 Rules of the file: Make syntax, no quotes, comments on their own line. Every variable is described
 in `cluster.env.example`.
@@ -97,7 +110,7 @@ Boot the machine from it, one of:
 | a web server the BMC can reach | set `ISO_PUBLISH_DIR`, `ISO_URL`, `BM01_BMC_ADDRESS`, `BM01_VMEDIA`, put `BMC_USER`/`BMC_PASS` in `secrets.env`; then `make publish-iso` and `make bmc-boot-iso NODE=sno CONFIRM=yes` |
 | a BMC web console | attach `ocp/agent.x86_64.iso` as virtual media by hand, boot from it once |
 | physical access | `sudo dd if=ocp/agent.x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync` to a USB stick |
-| a PXE server | `make agent-pxe` instead of `agent-image`; see README |
+| a PXE server | `make agent-pxe` instead of `agent-image`; see [USAGE.md](USAGE.md) |
 
 ## 6. Watch
 
@@ -124,7 +137,7 @@ make day2              # nmstate, storage, registry, gitops - the DAY2 list in c
 With the SNO example `STORAGE=lvms` and `BM01_DATA_DEVICES` names a second disk by
 `/dev/disk/by-id/...`; the registry then lands on an LVMS volume. Set `GITOPS_REPO_URL` to have
 Argo CD take over from your own repository. Individual targets (`make virt`, `make auth-htpasswd`,
-...) are in `make help`, explained in [docs/DAY2.md](docs/DAY2.md).
+...) are in `make help` and [USAGE.md](USAGE.md), explained in [docs/DAY2.md](docs/DAY2.md).
 
 ## Other topologies
 

@@ -98,12 +98,12 @@ define require_topology
 	@[ "$(TOPOLOGY)" = "$(1)" ] || { echo "❗this target is for TOPOLOGY=$(1) (this cluster is $(TOPOLOGY))"; exit 1; }
 endef
 
-unexport newline wait_for_crd apply_retry require_confirm require_node require_topology node_id node_addr SEQ
+unexport DISCOVER_ANSWERS newline wait_for_crd apply_retry require_confirm require_node require_topology node_id node_addr SEQ
 
 .PHONY: default help showconfig p-% init validate clients dns-check configs install-config.yaml agent-config.yaml \
 	check-config validate-manifests create-temp-dir backup-ocp-folder replace-ocp-folder prepare day0-manifests \
 	agent-image publish-iso iso-password agent-pxe install wait wait-for-bootstrap wait-for-install-complete \
-	status agent-logs ssh csr inventory cpus memory bmc-status bmc-on bmc-off bmc-restart bmc-boot-cd \
+	status agent-logs ssh csr discover discover-live discover-live-iso discover-live-boot discover-live-gather discover-live-finish discover-live-confirm inventory cpus memory bmc-status bmc-on bmc-off bmc-restart bmc-boot-cd \
 	bmc-media-status bmc-media-insert bmc-media-eject bmc-boot-iso tnf-status fencing-status fencing-test \
 	day2 nmstate storage storage-wipe storage-status registry virt auth-htpasswd cluster-admins gitops \
 	slb-machineconfig slb-pivot slb-check mirror-config mirror mirror-apply update-pull-secret \
@@ -300,6 +300,46 @@ csr:
 #==============================================================================================
 # 5. BMC (Redfish) - hosts with BMnn_BMC_ADDRESS; credentials from secrets.env
 #==============================================================================================
+
+## Ask a BMC for its NICs and disks, pick the ones to install on, print env / agent-config / install-config (NODE=<name> or BMC=<address>)
+discover: create-temp-dir
+	@$(SCRIPTS)/discover.sh $(if $(BMC),--bmc '$(BMC)',$(NODE)) $(if $(ID),--id $(ID)) $(if $(NAME),--hostname $(NAME)) $(if $(ROLE),--role $(ROLE)) \
+	  $(if $(NIC1),--nic1 $(NIC1)) $(if $(NIC2),--nic2 $(NIC2)) $(if $(DISK),--disk $(DISK)) $(if $(DATA),--data '$(DATA)') \
+	  $(if $(PROTOCOL),--protocol $(PROTOCOL)) $(if $(filter yes,$(LIST)),--list)
+
+DISCOVER_ANSWERS = $(if $(NIC1),--nic1 $(NIC1)) $(if $(NIC2),--nic2 $(NIC2)) $(if $(DISK),--disk $(DISK)) $(if $(DATA),--data '$(DATA)') $(if $(filter yes,$(LIST)),--list)
+
+## Stage 2: boot NODE=<name> from a RHCOS live ISO and ask the running system (NIC names, by-id disks, LLDP, LACP, VLANs, network checks; saves a report.md) - CONFIRM=yes
+discover-live: discover-live-confirm discover-live-iso discover-live-boot discover-live-gather
+	@if [ "$(KEEP)" = yes ]; then echo "▶ $(NODE) is left running the live ISO (make ssh NODE=$(NODE)); when done: make discover-live-finish NODE=$(NODE) CONFIRM=yes"; \
+	else $(SCRIPTS)/discover-live.sh finish $(NODE); fi
+
+# first prerequisite, so a missing CONFIRM is reported before a minute is spent building the ISO
+discover-live-confirm:
+	$(call require_node)
+	$(call require_confirm,this boots $(NODE) from the discovery ISO - it powers the machine on or force-restarts it - and powers it off afterwards)
+
+## Build (and publish) the per-host RHCOS live ISO with the host's static network layout and your ssh key
+discover-live-iso: create-temp-dir
+	$(call require_node)
+	@$(SCRIPTS)/discover-live.sh iso $(NODE)
+
+## Boot NODE=<name> from the published live ISO through its BMC - CONFIRM=yes
+discover-live-boot:
+	$(call require_node)
+	$(call require_confirm,this boots $(NODE) from the discovery ISO - it powers the machine on or force-restarts it)
+	@$(SCRIPTS)/discover-live.sh boot $(NODE)
+
+## Collect from NODE=<name> already running the live ISO (booted by hand, or with KEEP=yes), choose, print
+discover-live-gather: create-temp-dir
+	$(call require_node)
+	@$(SCRIPTS)/discover-live.sh gather $(NODE) $(DISCOVER_ANSWERS)
+
+## Eject the live ISO, power NODE=<name> off and remove the published ISO - CONFIRM=yes
+discover-live-finish:
+	$(call require_node)
+	$(call require_confirm,this powers $(NODE) off)
+	@$(SCRIPTS)/discover-live.sh finish $(NODE)
 
 ## Model, serial, power, health, NIC MACs/links and drives of every node from its BMC (read-only)
 inventory:
@@ -526,6 +566,6 @@ help:
 	{ last = $$0 }' $(MAKEFILE_LIST)
 	@printf "\nTypical run:  make init EXAMPLE=sno  ->  edit cluster.env  ->  make clients validate dns-check\n"
 	@printf "              make validate-manifests  ->  make agent-image publish-iso  ->  boot  ->  make wait  ->  make day2\n"
-	@printf "Docs:         QUICKSTART.md, README.md, docs/\n"
+	@printf "Docs:         QUICKSTART.md, USAGE.md, README.md, docs/\n"
 
 FORCE:

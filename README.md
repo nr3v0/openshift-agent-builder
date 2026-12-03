@@ -11,7 +11,7 @@ cluster.env ──▶ render + check ──▶ agent ISO / PXE ──▶ boot �
 It is a **starter you clone once per cluster**. You describe the cluster in `cluster.env`; nothing
 else needs editing for the supported cases.
 
-New here? Go to [QUICKSTART.md](QUICKSTART.md).
+New here? Go to [QUICKSTART.md](QUICKSTART.md). Looking for a particular target? [USAGE.md](USAGE.md).
 
 ## What it covers
 
@@ -19,6 +19,7 @@ New here? Go to [QUICKSTART.md](QUICKSTART.md).
 |---|---|
 | Topology (`TOPOLOGY`) | `sno` single node · `tnf` two-node with fencing · `tna` two-node with arbiter · `compact` three nodes · `ha` control plane plus workers |
 | Host networking (`NET_LAYOUT`) | `bond-lacp-vlan` · `bond` · `slb-vlan` (OVS balance-slb) · `single-static` · `single-static-vlan` · `single-dhcp`, selectable per host |
+| Hardware discovery | from the BMC (Redfish, iLO, iDRAC, IPMI): MACs, disks, virtual media · from a RHCOS live boot with static networking: interface names, by-id disks, LLDP, LACP negotiation, VLANs per port, gateway/MTU/DNS proof, saved as a Markdown report |
 | Boot delivery | ISO copied to a web directory · Redfish virtual media · PXE artifacts · ISO with a console password for debugging |
 | Install-time manifests (`DAY0_MANIFESTS`) | chrony · cluster network MTU · separate `/var` · spare partition · your own files in `custom-openshift/` |
 | Storage (`STORAGE`) | `lvms` · `odf` (3+ nodes) · `odf-tnf` (two-node, DRBD) · `none` |
@@ -31,8 +32,8 @@ adding nodes to an existing cluster. See [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.
 ## Prerequisites
 
 - A Linux workstation with `make` (GNU Make 4+), `bash`, `curl`, `jq`, `envsubst` (gettext), `dig`,
-  `openssl`, `ssh`; `nmstatectl` recommended (local validation of network configs); `podman` or
-  `coreos-installer` only for `make iso-password`.
+  `openssl`, `ssh`; `ipmitool` only for BMCs without Redfish; `nmstatectl` recommended (local validation of network configs); `podman` or
+  `coreos-installer` only for `make iso-password` and `make discover-live`.
 - `make clients` downloads the rest into `bin/`: `openshift-install`, `oc`, `butane`, `yq`.
 - A pull secret from <https://console.redhat.com/openshift/install/pull-secret> and an SSH key pair.
 - DNS records for `api`, `api-int`, `*.apps` and every node, and unused addresses for the two VIPs
@@ -44,6 +45,8 @@ adding nodes to an existing cluster. See [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.
 
 ```sh
 make init EXAMPLE=compact      # cluster.env + secrets.env from examples/
+make discover BMC=<address>    # optional: read MACs and disk serials from a BMC, per machine
+make discover-live NODE=<name> CONFIRM=yes   # optional: boot a live ISO for NIC names, by-id disks, LACP/VLAN and network proof
 $EDITOR cluster.env            # every CHANGEME must go
 make clients                   # release-matched tools into bin/
 make validate dns-check        # preflight: files, tools, DNS
@@ -72,9 +75,10 @@ templates/
   nmstate-balance-slb.yml.tpl                      br-ex on an OVS balance-slb bond
   mirror/                oc-mirror ImageSetConfiguration
 custom-openshift/        your own install-time manifests, copied as they are
-scripts/                 rendering, checks, client download, Redfish, storage, registry
+scripts/                 rendering, checks, client download, BMC and live discovery, Redfish, storage, registry
 postinstall/             day-2 baseline, numbered in apply order
 docs/                    why it is built and ordered this way
+README.md QUICKSTART.md USAGE.md   overview, first cluster step by step, every target
 bin/ ocp/ tmp/           generated; gitignored
 ```
 
@@ -83,11 +87,12 @@ bin/ ocp/ tmp/           generated; gitignored
 | Path | Contents | Keep? |
 |---|---|---|
 | `tmp/<cluster>/ocp/` | rendered `install-config.yaml` and `agent-config.yaml` (with the pull secret) | disposable, re-rendered every time |
+| `tmp/<cluster>/discover/` | per-host discovery output and `<host>.report.md` | until the values are in `cluster.env` |
 | `ocp/` | installer state, the ISO, **`auth/kubeconfig` and `auth/kubeadmin-password`** | yes, it is the only copy; back it up outside the clone |
 | `ocp-<timestamp>/` | the previous `ocp/`, moved aside when you rebuild | until you are sure |
 | `bin/` | downloaded clients | disposable |
 
-All four are gitignored. `cluster.env` is not: it holds no secrets and is meant to be committed in
+All of them are gitignored. `cluster.env` is not: it holds no secrets and is meant to be committed in
 your per-cluster clone.
 
 ## Documentation
@@ -95,12 +100,14 @@ your per-cluster clone.
 | Document | Answers |
 |---|---|
 | [QUICKSTART.md](QUICKSTART.md) | How do I get a cluster, step by step? |
+| [USAGE.md](USAGE.md) | What does each target do, what does it need, where does its output go? |
 | [docs/DESIGN.md](docs/DESIGN.md) | Why is it put together this way? |
 | [docs/ORDERING.md](docs/ORDERING.md) | Why does each step come before the next? |
 | [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md) | What does it take for granted, and what has not been tested? |
 | [docs/OPINIONS.md](docs/OPINIONS.md) | Which choices are opinions, and how do I change them? |
 | [docs/TOPOLOGIES.md](docs/TOPOLOGIES.md) | What does each `TOPOLOGY` generate and require? |
 | [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md) | Which `NET_LAYOUT` fits my switch ports? What is balance-slb? |
+| [docs/DISCOVERY.md](docs/DISCOVERY.md) | How do I get MACs, interface names and disk identities from a BMC or a live boot? Is LACP on, which VLANs reach a port? |
 | [docs/DAY2.md](docs/DAY2.md) | What does each day-2 target do, and what is left to GitOps? |
 | [docs/DISCONNECTED.md](docs/DISCONNECTED.md) | How do I install from a mirror registry? |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | It did not work. Now what? |

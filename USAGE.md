@@ -1,0 +1,246 @@
+# Usage
+
+Every `make` target, what it needs and what it leaves behind, in the order you would run them.
+For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behind the order see
+[docs/ORDERING.md](docs/ORDERING.md).
+
+`make help` prints the same targets in one screen.
+
+## Conventions
+
+- **Two files describe a cluster.** `cluster.env` (Make syntax, no secrets, meant to be
+  committed) and `secrets.env` (BMC credentials, gitignored). Every variable is documented in
+  [cluster.env.example](cluster.env.example).
+- **Env file rules:** no quotes, no trailing blanks, comments on their own line. `make validate`
+  rejects a line that breaks them.
+- **Hosts** are blocks `BM01_*` to `BM32_*`. Wherever a target takes `NODE=`, it accepts the
+  hostname (`BMnn_HOSTNAME`) or the block name (`BM01`).
+- **`CONFIRM=yes`** is required by anything that powers a machine, wipes a disk or changes node
+  networking. Without it the target stops and says what it would have done.
+- **Nothing is cached.** Configs are re-rendered and the ISO rebuilt on every run.
+- **`KUBECONFIG`** is pinned to `ocp/auth/kubeconfig`; the one in your shell is ignored.
+
+### Command-line variables
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `ENVFILE=<file>` | all | env file to use instead of `cluster.env` |
+| `SECRETS_FILE=<file>` | all | secrets file to use instead of `secrets.env` |
+| `NODE=<hostname\|BMnn>` | `ssh`, `bmc-*`, `discover*`, `fencing-test` | the host to act on |
+| `CONFIRM=yes` | destructive and power targets | go ahead |
+| `EXAMPLE=<name>` | `init` | `sno`, `tnf`, `tna`, `compact`, `ha-workers` |
+| `CLIENTS="..."` | `clients` | what to download, e.g. `"ocp butane yq oc-mirror"` |
+| `BMC=<address>` | `discover` | a BMC that is not in the env file yet |
+| `ID= NAME= ROLE= NIC1= NIC2= DISK= DATA= LIST=yes PROTOCOL=` | `discover`, `discover-live*` | answers given up front instead of prompts |
+| `KEEP=yes` | `discover-live` | leave the node running the live ISO |
+| `LIVE_LAYOUT= LIVE_IP= LIVE_SSH_HOST= LIVE_SSH_PORT= LIVE_TIMEOUT=` | `discover-live*` | discovery-only network overrides |
+| `LLDP_WAIT= PROBE_VLANS= LACP_PROBE=no` | `discover-live-gather` | how long to listen, VLANs to ask for, skip the LACP probe |
+
+Any variable of the env file can also be overridden on the command line for one run, for
+example `make storage STORAGE=lvms`.
+
+## 1. Configuration and preflight
+
+| Target | Does | Needs |
+|---|---|---|
+| `make init EXAMPLE=sno` | copies `examples/<name>.env` to `cluster.env` and creates `secrets.env` (mode 600). Refuses to overwrite | |
+| `make showconfig` | prints what the Makefile sees: cluster, network, one line per host, day-2 choices. No secret is read or printed | |
+| `make validate` | env file syntax, required variables, credential files readable, tools present and matching `RELEASE_VERSION`. No network access | |
+| `make clients` | downloads `openshift-install`, `oc`, `butane`, `yq` for `RELEASE_VERSION` into `bin/` | internet |
+| `make dns-check` | `api`, `api-int`, a `*.apps` name and every node (A and PTR) against the first of `NAMESERVERS` | `dig` |
+
+## 2. Find out what the hardware is (optional)
+
+Both stages show the ports and disks, ask which to use and print three blocks: the `cluster.env`
+lines, an `agent-config.yaml` host entry and `install-config.yaml` fragments. They are also
+written to `tmp/<cluster>/discover/<host>.*`. Details: [docs/DISCOVERY.md](docs/DISCOVERY.md).
+
+**Stage 1, from the BMC.** Read-only, seconds, the machine is not touched.
+
+```sh
+make discover BMC=bmc1.example.com              # a machine not in the env file yet
+make discover NODE=master1                      # a host that has BMnn_BMC_ADDRESS
+make discover NODE=master1 LIST=yes             # tables only, no questions
+make discover BMC=192.0.2.50 PROTOCOL=ipmi      # no Redfish: MACs only, no disks
+```
+
+Credentials come from `secrets.env`; what is missing is asked for and not stored.
+
+**Stage 2, from the machine itself**, booted from a RHCOS live ISO that runs in RAM. No DHCP
+needed: the ISO carries the host's static network configuration, matched by MAC address.
+Needs `BMnn_MAC_1` (and `_MAC_2` for bonds) and `BMnn_IP`, which stage 1 and you provide.
+
+```sh
+make discover-live NODE=master1 CONFIRM=yes     # build ISO, boot via BMC, collect, power off
+```
+
+It adds what no BMC knows: kernel interface names, observed `/dev/disk/by-id` paths, whether
+each disk is empty, the switch and port per NIC (LLDP), **whether LACP is really negotiated and
+whether both ports share one port-channel**, **which VLANs reach each port**, and whether the
+gateway, MTU and DNS work on the layout you chose. The whole report is saved as
+`tmp/<cluster>/discover/<host>.report.md`.
+
+| Variation | Command |
+|---|---|
+| One step at a time | `make discover-live-iso NODE=x`, `make discover-live-boot NODE=x CONFIRM=yes`, `make discover-live-gather NODE=x`, `make discover-live-finish NODE=x CONFIRM=yes` |
+| No BMC or no web server | `make discover-live-iso NODE=x`, boot the ISO from USB or the BMC console, then `make discover-live-gather NODE=x` |
+| Stay logged in afterwards | add `KEEP=yes`; `make ssh NODE=x`; later `make discover-live-finish NODE=x CONFIRM=yes` |
+| The bond or VLAN does not come up | `LIVE_LAYOUT=single-static-vlan` or `single-static` to boot on one port |
+| The final address is not usable yet | `LIVE_IP=<temporary address>` |
+| Ask for specific VLANs | `PROBE_VLANS="200 300-310"` (at most 64) |
+| Do not send LACP on idle ports | `LACP_PROBE=no` |
+| Listen longer for LLDP and VLAN traffic | `LLDP_WAIT=90` |
+
+## 3. Render and check
+
+| Target | Does | Output |
+|---|---|---|
+| `make configs` | renders `install-config.yaml` and `agent-config.yaml`, then checks them: host count against `TOPOLOGY`, duplicate addresses and MACs, leftover placeholders, rendezvous address, MTU arithmetic, disk hints | `tmp/<cluster>/ocp/` |
+| `make validate-manifests` | `configs`, then `openshift-install agent create cluster-manifests` in a scratch directory. `ocp/` is not touched | pass or the installer's error |
+
+Read the two rendered files once before building. They contain the pull secret; `tmp/` is
+mode 700 and gitignored.
+
+## 4. Build the boot media
+
+| Target | Does | Needs |
+|---|---|---|
+| `make agent-image` | moves the old `ocp/` to `ocp-<timestamp>/`, stages fresh configs and the `DAY0_MANIFESTS`, builds `ocp/agent.<arch>.iso` | |
+| `make publish-iso` | copies the ISO to `ISO_PUBLISH_DIR` as `ISO_NAME` and checks that `ISO_URL` serves it | `ISO_PUBLISH_DIR`, optionally `ISO_URL` |
+| `make agent-pxe` | builds kernel, initrd and rootfs instead of an ISO; copies them to `PXE_PUBLISH_DIR` | `BOOT_ARTIFACTS_BASE_URL` |
+| `make iso-password` | a copy of the ISO with a console password for `core`, to debug a boot that never reaches the network | `podman` or `coreos-installer` |
+| `make prepare` | the first half of `agent-image`: preflight, render, move the old `ocp/` aside, stage configs and day-0 manifests, without building. For inspecting `ocp/` before the installer consumes it | |
+| `make backup-ocp-folder` | copies `ocp/` to `ocp-<timestamp>/` | |
+| `make install` | `validate dns-check agent-image publish-iso` in one go | |
+
+## 5. Boot and watch the installation
+
+Boot every node from the same ISO within a few minutes of each other.
+
+```sh
+make bmc-boot-iso NODE=master1 CONFIRM=yes   # insert ISO_URL, one-time CD boot, power on or restart
+make wait                                    # bootstrap-complete, then install-complete
+```
+
+| Target | Does |
+|---|---|
+| `make wait` | waits for both milestones and prints the console URL and where the password is |
+| `make agent-logs` | follows the installer services on the rendezvous host over ssh; works before an API exists |
+| `make ssh NODE=x` | ssh to the node as `core` |
+| `make status` | cluster version, nodes, machine config pools, unhealthy cluster operators |
+| `make csr` | approves pending CSRs, twice (serving CSRs appear after client CSRs) |
+| `make bmc-media-eject NODE=x` | eject the virtual CD once the node has installed to disk |
+
+When `make wait` finishes, copy `ocp/auth/` somewhere safe. It is the only copy of the
+kubeconfig and the kubeadmin password.
+
+## 6. BMC targets
+
+For hosts with `BMnn_BMC_ADDRESS`; credentials from `secrets.env`.
+
+| Read-only | |
+|---|---|
+| `make bmc-status` | power state of every node; proves address and credentials |
+| `make inventory` / `cpus` / `memory` | model, serial, health, NICs, drives / sockets / DIMMs of every node |
+| `make bmc-media-status` | what is in each virtual CD |
+
+| Acts on `NODE=x` | |
+|---|---|
+| `make bmc-on` | power on |
+| `make bmc-off CONFIRM=yes` | force power off |
+| `make bmc-restart CONFIRM=yes` | force restart |
+| `make bmc-boot-cd` | one-time boot from virtual CD at the next start |
+| `make bmc-media-insert` / `bmc-media-eject` | insert `ISO_URL` / eject |
+| `make bmc-boot-iso CONFIRM=yes` | insert, one-time CD boot, power on or restart |
+
+## 7. Two-node with fencing (`TOPOLOGY=tnf`)
+
+| Target | Does |
+|---|---|
+| `make tnf-status` | nodes, etcd operator and pacemaker status, over ssh so it works while the API is down |
+| `make fencing-status` | pacemaker fencing devices (BMC password masked) |
+| `make fencing-test NODE=x CONFIRM=yes` | has the peer fence the node: a real power cycle. Do it once before you rely on it |
+
+## 8. Day 2
+
+`make day2` runs the `DAY2` list in order (default `nmstate storage registry gitops`). Each
+piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
+
+| Target | Does | Needs |
+|---|---|---|
+| `make nmstate` | NMState operator and instance | |
+| `make storage` | the backend named by `STORAGE`: `lvms`, `odf`, `odf-tnf`, or `none` | `BMnn_DATA_DEVICES` as `/dev/disk/by-id/...` |
+| `make storage-status` | health of that backend | |
+| `make storage-wipe CONFIRM=yes` | wipes every `BMnn_DATA_DEVICES` disk on its node | disks you mean to lose |
+| `make registry` | image registry on a PVC | a StorageClass (`REGISTRY_STORAGE_CLASS`, default the cluster's default) |
+| `make virt` | OpenShift Virtualization | |
+| `make auth-htpasswd` | htpasswd identity provider | `HTPASSWD_FILE` |
+| `make cluster-admins` | group `cluster-admins` bound to `cluster-admin` | `CLUSTER_ADMIN_USERS` |
+| `make gitops` | OpenShift GitOps and a root Application for your repository; skipped with a message when the URL is empty | `GITOPS_REPO_URL` |
+
+**OVS balance-slb uplink** (`NET_LAYOUT=slb-vlan`), see [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md):
+
+| Target | Does |
+|---|---|
+| `make slb-machineconfig` | renders the MachineConfigs into `tmp/<cluster>/slb/` for review |
+| `make slb-pivot CONFIRM=yes` | applies them; every node reboots, one at a time. The switch ports must not be in a LAG |
+| `make slb-check` | verifies on every node that both bond members are real NICs and `br-ex` has the node address |
+
+**Disconnected**, see [docs/DISCONNECTED.md](docs/DISCONNECTED.md):
+
+| Target | Does |
+|---|---|
+| `make clients CLIENTS="ocp butane yq oc-mirror"` | adds `oc-mirror` |
+| `make mirror-config` | renders the ImageSetConfiguration into `tmp/` for review |
+| `make mirror` | mirrors release and operators to `MIRROR_REGISTRY` (run where the internet is reachable) |
+| `make mirror-apply` | applies the generated IDMS, ITMS and CatalogSources and disables the default catalog sources |
+
+## 9. Utilities
+
+| Target | Does |
+|---|---|
+| `make update-pull-secret` | replaces the cluster's global pull secret with `PULL_SECRET_FILE`; the old one is saved in `tmp/` |
+| `make generate-password` | prints a SHA-512 password hash (prompts) |
+| `make clean` | removes `tmp/<cluster>`. `ocp/` is kept |
+
+## Recipes
+
+**Change something and reinstall.** Edit `cluster.env`, then:
+
+```sh
+make validate-manifests && make agent-image publish-iso
+make bmc-boot-iso NODE=<each node> CONFIRM=yes && make wait
+```
+
+Disks that held ODF or LVMS data must be wiped first.
+
+**A node hangs before it joins.** `make agent-logs` while the installer runs; if the node never
+reaches the network, `make iso-password`, boot that ISO and log in on the console. See
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+**Nodes stay NotReady after install.** `make csr`.
+
+**Check a host's switch ports before installing.**
+
+```sh
+make discover-live NODE=master1 CONFIRM=yes PROBE_VLANS="100 200"
+less tmp/<cluster>/discover/master1.report.md
+```
+
+**More than one cluster.** The intended way is one clone per cluster. For a quick second
+configuration in the same clone, `make ENVFILE=other.env <target>` works, but `ocp/` is shared:
+finish or move one before building the other.
+
+## Where output goes
+
+| Path | Contents |
+|---|---|
+| `tmp/<cluster>/ocp/` | rendered configs (contain the pull secret); disposable |
+| `tmp/<cluster>/discover/` | discovery output per host: `.env`, `.agent-config.yaml`, `.install-config.yaml`, `.report.md`, the live ISO |
+| `tmp/<cluster>/slb/`, `tmp/mirror/` | rendered MachineConfigs; oc-mirror workspace |
+| `tmp/rhcos/` | cached RHCOS live ISO (about 800 MB) |
+| `ocp/` | installer state, the agent ISO, `auth/`. **Back it up** |
+| `ocp-<timestamp>/` | the previous `ocp/` |
+| `bin/` | downloaded clients |
+
+All of these are gitignored.

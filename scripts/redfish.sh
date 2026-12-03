@@ -47,7 +47,7 @@ v="${id}_VMEDIA"; vmedia="${!v:-${url%/Systems/*}/Managers/1/VirtualMedia/Cd}"
 
 rf() { # rf <method> <url> [json]   (RF_TIMEOUT overrides the 90 s limit)
   local m="$1" u="$2" d="${3:-}"
-  { printf 'user = "%s:%s"\n' "$BMC_USER" "$BMC_PASS"; } | \
+  curl_user | \
     curl -sSk -K - -X "$m" --max-time "${RF_TIMEOUT:-90}" -H 'Content-Type: application/json' \
       ${d:+--data "$d"} -w '\n%{http_code}' "$u"
 }

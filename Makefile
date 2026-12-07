@@ -106,7 +106,7 @@ unexport DISCOVER_ANSWERS newline wait_for_crd apply_retry require_confirm requi
 	status agent-logs ssh csr discover discover-live discover-live-iso discover-live-boot discover-live-gather discover-live-finish discover-live-confirm inventory cpus memory bmc-status bmc-on bmc-off bmc-restart bmc-boot-cd \
 	bmc-media-status bmc-media-insert bmc-media-eject bmc-boot-iso tnf-status fencing-status fencing-test \
 	day2 nmstate storage storage-wipe storage-status registry virt auth-htpasswd cluster-admins gitops \
-	slb-machineconfig slb-pivot slb-rollout slb-check mtu-check mirror-config mirror mirror-apply update-pull-secret \
+	slb-machineconfig slb-pivot slb-rollout slb-check mtu-check nic-check smoke-test mirror-config mirror mirror-apply update-pull-secret \
 	generate-password clean FORCE
 
 default: help
@@ -126,7 +126,7 @@ init:
 ## Show configuration (no secret values are read or printed)
 showconfig: p-CLUSTER_NAME p-BASE_DOMAIN p-TOPOLOGY p-PLATFORM p-RELEASE_CHANNEL p-RELEASE_VERSION p-ENVFILE p-SECRETS_FILE \
 	p-TMP_DIR p-OCP_DIR p-KUBECONFIG p-MACHINE_NETWORK_CIDR p-MACHINE_VLAN p-MACHINE_MTU p-CLUSTER_NETWORK_MTU \
-	p-GATEWAY p-NAMESERVERS p-NTP_SERVERS p-VIP_API p-VIP_INGRESS p-AGENT_RENDEZVOUS_IP p-NET_LAYOUT \
+	p-GATEWAY p-NAMESERVERS p-NTP_SERVERS p-VIP_API p-VIP_INGRESS p-DNS_API_IP p-DNS_INGRESS_IP p-AGENT_RENDEZVOUS_IP p-NET_LAYOUT \
 	p-DAY0_MANIFESTS p-STORAGE p-DAY2 p-MIRROR_REGISTRY p-ISO_PUBLISH_DIR p-ISO_URL p-PXE_PUBLISH_DIR \
 	p-PULL_SECRET_FILE p-SSH_PUB_KEY_FILE p-CA_TRUST_BUNDLE_FILE p-GITOPS_REPO_URL p-NODE_IDS
 	@$(foreach id,$(NODE_IDS),echo '$(id): $($(id)_HOSTNAME) role=$(or $($(id)_ROLE),master) layout=$(or $($(id)_NET_LAYOUT),$(NET_LAYOUT)) ip=$(or $($(id)_IP),dhcp) mac=$($(id)_MAC_1)$(if $($(id)_MAC_2),$(comma)$($(id)_MAC_2)) bmc=$(or $($(id)_BMC_ADDRESS),-) data=$(or $($(id)_DATA_DEVICES),-)';)
@@ -166,6 +166,10 @@ clients:
 ## From every node, send full-size don't-fragment pings (MACHINE_MTU) to the gateway and the other nodes; live ISO or installed
 mtu-check:
 	@$(SCRIPTS)/mtu-check.sh
+
+## Per node and physical NIC: driver, speed, MTU, offloads, errors and transmit watchdogs since boot; live ISO or installed
+nic-check:
+	@$(SCRIPTS)/nic-check.sh
 
 ## Check api, api-int, *.apps and node names (A + PTR) against the first of NAMESERVERS
 dns-check:
@@ -441,6 +445,10 @@ fencing-test:
 day2:
 	@for t in $(DAY2); do echo "=== make $$t"; $(MAKE) --no-print-directory $$t || exit 1; done
 
+## Prove day 2 by using it: a PVC that takes a write, an image built, pushed and pulled on the other nodes
+smoke-test:
+	@$(SCRIPTS)/smoke-test.sh
+
 ## Install the NMState operator and instance
 nmstate:
 	oc apply -k $(POSTINSTALL_DIR)/10-nmstate/operator
@@ -532,6 +540,7 @@ slb-check:
 	@rc=0; for n in $$(oc get nodes -o name); do echo "== $$n"; \
 	  oc debug -q $$n -- chroot /host bash -c 'ovs-appctl bond/show ovs-bond | grep -E "^(bond_mode|member|  may_enable)"; \
 	    for m in $$(ovs-vsctl list-ifaces br-phy | grep -v ^patch); do [ -e /sys/class/net/$$m/device ] && echo "✓ $$m is a physical NIC" || { echo "❗$$m is NOT a physical NIC (OVS made it up)"; exit 1; }; done; \
+	    for m in br-ex $$(ovs-vsctl list-ifaces br-phy | grep -v ^patch); do [ "$$(cat /sys/class/net/$$m/mtu)" = "$(or $(MACHINE_MTU),1500)" ] && echo "✓ $$m MTU $(or $(MACHINE_MTU),1500)" || { echo "❗$$m MTU is $$(cat /sys/class/net/$$m/mtu), expected $(or $(MACHINE_MTU),1500)"; exit 1; }; done; \
 	    ip -4 -br addr show br-ex' || rc=1; done; exit $$rc
 
 #-- Disconnected -------------------------------------------------------------------------------

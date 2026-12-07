@@ -24,6 +24,22 @@ idempotent: re-running after a failure continues.
 
 The numbers are the apply order; gaps leave room for your own.
 
+Finish with `make smoke-test`. The operators report Available without using what they manage: a
+registry on S3 can be "ready" while every push fails, and a StorageClass exists whether or not the
+server behind it accepts writes. The smoke test binds a PVC and writes to it, builds and pushes an
+image, and pulls it on every other node, in a namespace it removes again.
+
+### MachineConfigs and reboots
+
+Do not assume a MachineConfig reboots the nodes. The Machine Config Operator decides per change,
+and OpenShift 5.0 applies a MachineConfig that only adds or changes files outside its known list
+with no reboot ("post config change action: None" in the machine-config-daemon log): the pool goes
+Updated within a minute or two and the file is on disk, but anything that reads it only at boot has
+not happened. That is the case for `/etc/nmstate/openshift/*.yml` (the balance-slb pivot, handled
+by `make slb-pivot`), and for kernel arguments or systemd units only when they are delivered as
+plain files. After applying such a MachineConfig, check the effect on a node, not the pool status,
+and reboot one node at a time (drain, reboot, verify, uncordon) when it is needed.
+
 ## nmstate
 
 Installs the Kubernetes NMState operator and an `NMState` instance. Nothing is configured with it
@@ -67,6 +83,17 @@ StorageClass `nfs-csi` becomes the default, with a `VolumeSnapshotClass` `csi-nf
 
 - Each volume is a directory: `<NFS_SHARE>/<NFS_SUBDIR>/<namespace>/<pvc name>`. `NFS_SUBDIR`
   defaults to the cluster name, so several clusters can share one export.
+- `NFS_CSI_IMAGE` replaces the driver image. The default is upstream
+  `registry.k8s.io/sig-storage/nfsplugin`; Red Hat's build of the same driver is
+  `registry.redhat.io/openshift5/ose-csi-driver-nfs-rhel9` (same flags, RHEL base, pulled with the
+  cluster pull secret). Pin it by digest: `skopeo inspect docker://<image>:v5.0 | jq -r .Digest`.
+  It is an image, not a supported operator.
+- The five sidecars can be replaced the same way: `NFS_CSI_PROVISIONER_IMAGE`,
+  `NFS_CSI_RESIZER_IMAGE`, `NFS_CSI_SNAPSHOTTER_IMAGE`, `NFS_CSI_LIVENESS_IMAGE`,
+  `NFS_CSI_REGISTRAR_IMAGE`. Red Hat's builds are `registry.redhat.io/openshift5/ose-csi-external-provisioner-rhel9`,
+  `ose-csi-external-resizer-rhel9`, `ose-csi-external-snapshotter-rhel9`, `ose-csi-livenessprobe-rhel9`
+  and `ose-csi-node-driver-registrar-rhel9`; they accept the arguments the manifests pass. With all
+  six set nothing is pulled from `registry.k8s.io`, which is what a disconnected cluster needs.
 - `NFS_MOUNT_OPTIONS` defaults to `nfsvers=4.1,hard`. The same options are stored in a Secret the
   driver uses when it deletes a volume.
 - `mountPermissions` is `0`: the driver does not chmod; the export's permissions apply. The export

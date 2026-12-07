@@ -1,5 +1,5 @@
-# csi-driver-nfs v4.13.1 (https://github.com/kubernetes-csi/csi-driver-nfs, Apache-2.0): the four
-# upstream deploy/v4.13.1 manifests, moved from kube-system to their own namespace (below). The
+# csi-driver-nfs v4.13.6 (https://github.com/kubernetes-csi/csi-driver-nfs, Apache-2.0): the four
+# upstream deploy/v4.13.6 manifests, moved from kube-system to their own namespace (below). The
 # only functional change is the argument --mount-permissions=0 on the nfs container of the
 # controller and the node plugin; rbac-csi-nfs.yaml is byte-identical to upstream.
 # Upstream also ships the snapshot CRDs and a snapshot controller: left out on purpose, OpenShift

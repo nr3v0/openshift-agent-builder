@@ -5,6 +5,11 @@ metadata:
   name: csi-nfs-controller
   namespace: kube-system
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   replicas: 1
   selector:
     matchLabels:
@@ -40,14 +45,14 @@ spec:
           effect: "NoSchedule"
       containers:
         - name: csi-provisioner
-          image: registry.k8s.io/sig-storage/csi-provisioner:v6.1.0
+          image: registry.k8s.io/sig-storage/csi-provisioner:v6.3.0
           args:
             - "-v=2"
             - "--csi-address=$(ADDRESS)"
             - "--leader-election"
             - "--leader-election-namespace=$(POD_NAMESPACE)"
             - "--extra-create-metadata=true"
-            - "--feature-gates=HonorPVReclaimPolicy=true"
+            - "--feature-gates=VolumeAttributesClass=false"
             - "--timeout=1200s"
             - "--retry-interval-max=30m"
           env:
@@ -71,13 +76,14 @@ spec:
               drop:
                 - ALL
         - name: csi-resizer
-          image: registry.k8s.io/sig-storage/csi-resizer:v2.0.0
+          image: registry.k8s.io/sig-storage/csi-resizer:v2.2.1
           args:
             - "-csi-address=$(ADDRESS)"
             - "-v=2"
             - "-leader-election"
             - "--leader-election-namespace=$(POD_NAMESPACE)"
             - '-handle-volume-inuse-error=false'
+            - '-feature-gates=VolumeAttributesClass=false'
           env:
             - name: ADDRESS
               value: /csi/csi.sock
@@ -99,7 +105,7 @@ spec:
               drop:
                 - ALL
         - name: csi-snapshotter
-          image: registry.k8s.io/sig-storage/csi-snapshotter:v8.4.0
+          image: registry.k8s.io/sig-storage/csi-snapshotter:v8.6.0
           args:
             - "--v=2"
             - "--csi-address=$(ADDRESS)"
@@ -129,7 +135,7 @@ spec:
               drop:
                 - ALL
         - name: liveness-probe
-          image: registry.k8s.io/sig-storage/livenessprobe:v2.17.0
+          image: registry.k8s.io/sig-storage/livenessprobe:v2.19.0
           args:
             - --csi-address=/csi/csi.sock
             - --probe-timeout=3s
@@ -149,7 +155,7 @@ spec:
               drop:
                 - ALL
         - name: nfs
-          image: registry.k8s.io/sig-storage/nfsplugin:v4.13.1
+          image: registry.k8s.io/sig-storage/nfsplugin:v4.13.6
           securityContext:
             privileged: true
             capabilities:

@@ -90,4 +90,8 @@ only.
   install service.
 - `VIP_API` and `VIP_INGRESS`: two unused addresses in the machine network, outside any DHCP
   range, with `api`/`api-int` and `*.apps` pointing at them.
+- With a load balancer in front of the cluster, DNS points at the balancer instead. Keep the
+  VIPs (the cluster still needs them) and set `DNS_API_IP` and `DNS_INGRESS_IP` to the balancer's
+  addresses, so `make dns-check` compares against what you intend. `api-int` may resolve to
+  either the balancer or `VIP_API`.
 - Hostnames, MACs and addresses must be unique; `check-config` verifies.

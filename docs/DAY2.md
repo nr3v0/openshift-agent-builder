@@ -57,6 +57,27 @@ of data devices must be a multiple of three, spread over at least three nodes. `
 the size of the smallest device. Default StorageClass becomes `ocs-storagecluster-ceph-rbd`;
 CephFS (`ocs-storagecluster-cephfs`) provides shared volumes.
 
+### `nfs-csi`
+
+[csi-driver-nfs](https://github.com/kubernetes-csi/csi-driver-nfs) v4.13.1 against an NFS export
+you already have: `NFS_SERVER` and `NFS_SHARE`. No disks on the nodes are involved, so there is
+nothing in `BMnn_DATA_DEVICES` and nothing to wipe. The driver runs in namespace `csi-driver-nfs`
+(the upstream manifests, plus the privileged SCC its service accounts need on OpenShift).
+StorageClass `nfs-csi` becomes the default, with a `VolumeSnapshotClass` `csi-nfs-snapclass`.
+
+- Each volume is a directory: `<NFS_SHARE>/<NFS_SUBDIR>/<namespace>/<pvc name>`. `NFS_SUBDIR`
+  defaults to the cluster name, so several clusters can share one export.
+- `NFS_MOUNT_OPTIONS` defaults to `nfsvers=4.1,hard`. The same options are stored in a Secret the
+  driver uses when it deletes a volume.
+- `mountPermissions` is `0`: the driver does not chmod; the export's permissions apply. The export
+  must let the nodes write as root (`no_root_squash`) or provisioning fails with permission denied.
+- The upstream snapshot CRDs and snapshot controller are **not** installed: OpenShift has its own.
+- StorageClass parameters are immutable. To point at another export, delete the class and re-run.
+- The driver images come from `registry.k8s.io`, which the mirror configuration here does not
+  include: for a disconnected cluster add them to `additionalImages` and map the registry.
+- Volumes are only as available as the NFS server, and there is no replication. Suits labs and
+  workloads that keep their own copies; not a replacement for ODF.
+
 ### `odf-tnf`
 
 For two-node with fencing. Steps, in the order the script takes them:
@@ -83,9 +104,33 @@ leave the registry removed.
 
 Puts the internal image registry on a PVC and sets it `Managed`.
 
+Two backends, chosen by `REGISTRY_STORAGE`:
+
+**`pvc`** (default)
+
 - StorageClass: `REGISTRY_STORAGE_CLASS`, else CephFS if ODF is there, else the default class.
 - Shared (RWX) volume: two replicas, rolling updates. RWO volume: one replica, `Recreate`.
+  RWX is the default for a CephFS or csi-driver-nfs class; otherwise set `REGISTRY_ACCESS_MODE`.
+- Switching from `s3`: set `REGISTRY_STORAGE=pvc` and run `make registry` again. It clears the S3
+  settings and deletes the key Secret and CA ConfigMap. Images in the bucket are not copied.
 - No StorageClass at all: prints a note and changes nothing.
+
+**`s3`**: an existing bucket on an S3-compatible store (a NAS, MinIO, Ceph RGW, AWS).
+
+- `S3_ENDPOINT` and `S3_BUCKET_NAME` in `cluster.env`; `S3_ACCESS_KEY_ID` and
+  `S3_SECRET_ACCESS_KEY` in `secrets.env`. The keys go straight into the Secret the registry
+  operator reads (`image-registry-private-configuration-user`), not through a rendered file.
+- Path-style addressing (`virtualHostedStyle: false`), region `S3_REGION` (default `us-east-1`),
+  no server-side encryption: what non-AWS stores expect.
+- `S3_CA_FILE`: the CA for an endpoint with a private certificate. It becomes ConfigMap
+  `image-registry-s3-bundle` in `openshift-config`.
+- Storage is set `Unmanaged`: the operator neither creates nor deletes the bucket.
+- **Test with a real push** (`oc new-build ...`) before relying on it. The operator reports
+  Available without ever pushing. QNAP QuObjects fails every blob upload with
+  `s3aws: SerializationError ... parsing "b'00000001'"`: its reply to the registry's "list the
+  parts of this upload" request has a malformed part number.
+- `REGISTRY_REPLICAS` (default 2) with rolling updates, since a bucket is shared by nature.
+- Needs no StorageClass, so it works with `STORAGE=none` and in any order relative to `storage`.
 
 ## virt (optional)
 

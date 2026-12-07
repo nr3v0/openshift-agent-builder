@@ -48,6 +48,7 @@ example `make storage STORAGE=lvms`.
 | `make validate` | env file syntax, required variables, credential files readable, tools present and matching `RELEASE_VERSION`. No network access | |
 | `make clients` | downloads `openshift-install`, `oc`, `butane`, `yq` for `RELEASE_VERSION` into `bin/` | internet |
 | `make dns-check` | `api`, `api-int`, a `*.apps` name and every node (A and PTR) against the first of `NAMESERVERS` | `dig` |
+| `make mtu-check` | from every node over ssh: full-size, don't-fragment pings (`MACHINE_MTU`) to the gateway and the other nodes. Works on nodes running the agent ISO and on installed nodes | nodes booted, ssh as `core` |
 
 ## 2. Find out what the hardware is (optional)
 
@@ -169,10 +170,10 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 | Target | Does | Needs |
 |---|---|---|
 | `make nmstate` | NMState operator and instance | |
-| `make storage` | the backend named by `STORAGE`: `lvms`, `odf`, `odf-tnf`, or `none` | `BMnn_DATA_DEVICES` as `/dev/disk/by-id/...` |
+| `make storage` | the backend named by `STORAGE`: `lvms`, `odf`, `odf-tnf`, `nfs-csi`, or `none` | `BMnn_DATA_DEVICES` as `/dev/disk/by-id/...`; for `nfs-csi` instead `NFS_SERVER` and `NFS_SHARE` |
 | `make storage-status` | health of that backend | |
 | `make storage-wipe CONFIRM=yes` | wipes every `BMnn_DATA_DEVICES` disk on its node | disks you mean to lose |
-| `make registry` | image registry on a PVC | a StorageClass (`REGISTRY_STORAGE_CLASS`, default the cluster's default) |
+| `make registry` | image registry on a PVC, or in an S3 bucket with `REGISTRY_STORAGE=s3` | PVC: a StorageClass (`REGISTRY_STORAGE_CLASS`, default the cluster's default). S3: `S3_ENDPOINT`, `S3_BUCKET_NAME`, optional `S3_REGION`, `S3_CA_FILE`, `REGISTRY_REPLICAS`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `secrets.env` |
 | `make virt` | OpenShift Virtualization | |
 | `make auth-htpasswd` | htpasswd identity provider | `HTPASSWD_FILE` |
 | `make cluster-admins` | group `cluster-admins` bound to `cluster-admin` | `CLUSTER_ADMIN_USERS` |
@@ -183,8 +184,11 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 | Target | Does |
 |---|---|
 | `make slb-machineconfig` | renders the MachineConfigs into `tmp/<cluster>/slb/` for review |
-| `make slb-pivot CONFIRM=yes` | applies them; every node reboots, one at a time. The switch ports must not be in a LAG |
+| `make slb-pivot CONFIRM=yes` | applies them, waits for the pools, then drains, reboots and verifies one node at a time (`scripts/slb-rollout.sh`). The switch ports must not be in a LAG |
+| `make slb-rollout CONFIRM=yes` | only the per-node reboot step, for nodes that are not on balance-slb yet; resumes an interrupted pivot |
 | `make slb-check` | verifies on every node that both bond members are real NICs and `br-ex` has the node address |
+
+`NIC_TSO_SG_OFF` (space-separated interface names) turns TSO and scatter-gather off on those NICs in the install config and the pivot; see "NIC offload quirks" in [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md).
 
 **Disconnected**, see [docs/DISCONNECTED.md](docs/DISCONNECTED.md):
 

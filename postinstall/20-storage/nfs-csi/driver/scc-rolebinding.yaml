@@ -1,0 +1,18 @@
+# The node plugin mounts NFS on the host and the controller runs privileged too: both service
+# accounts need the privileged SCC, which upstream (plain Kubernetes) has no notion of.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: system:openshift:scc:privileged-csi-nfs
+  namespace: csi-driver-nfs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - kind: ServiceAccount
+    name: csi-nfs-node-sa
+    namespace: csi-driver-nfs
+  - kind: ServiceAccount
+    name: csi-nfs-controller-sa
+    namespace: csi-driver-nfs

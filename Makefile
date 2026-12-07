@@ -106,7 +106,7 @@ unexport DISCOVER_ANSWERS newline wait_for_crd apply_retry require_confirm requi
 	status agent-logs ssh csr discover discover-live discover-live-iso discover-live-boot discover-live-gather discover-live-finish discover-live-confirm inventory cpus memory bmc-status bmc-on bmc-off bmc-restart bmc-boot-cd \
 	bmc-media-status bmc-media-insert bmc-media-eject bmc-boot-iso tnf-status fencing-status fencing-test \
 	day2 nmstate storage storage-wipe storage-status registry virt auth-htpasswd cluster-admins gitops \
-	slb-machineconfig slb-pivot slb-check mirror-config mirror mirror-apply update-pull-secret \
+	slb-machineconfig slb-pivot slb-rollout slb-check mtu-check mirror-config mirror mirror-apply update-pull-secret \
 	generate-password clean FORCE
 
 default: help
@@ -162,6 +162,10 @@ validate:
 ## Download oc, openshift-install, butane and yq for RELEASE_VERSION into bin/ (add CLIENTS="... oc-mirror" for more)
 clients:
 	$(SCRIPTS)/get-clients.sh $(CLIENTS)
+
+## From every node, send full-size don't-fragment pings (MACHINE_MTU) to the gateway and the other nodes; live ISO or installed
+mtu-check:
+	@$(SCRIPTS)/mtu-check.sh
 
 ## Check api, api-int, *.apps and node names (A + PTR) against the first of NAMESERVERS
 dns-check:
@@ -443,7 +447,7 @@ nmstate:
 	$(call wait_for_crd,nmstates.nmstate.io)
 	$(call apply_retry,$(POSTINSTALL_DIR)/10-nmstate/instance)
 
-## Install storage as selected by STORAGE=lvms|odf|odf-tnf|none on BMnn_DATA_DEVICES
+## Install storage as selected by STORAGE=lvms|odf|odf-tnf (on BMnn_DATA_DEVICES), nfs-csi (NFS_SERVER, NFS_SHARE) or none
 storage: create-temp-dir
 	@$(SCRIPTS)/day2-storage.sh install
 
@@ -456,7 +460,7 @@ storage-wipe:
 storage-status:
 	@$(SCRIPTS)/day2-storage.sh status
 
-## Image registry on a PVC from REGISTRY_STORAGE_CLASS (default: the cluster's default StorageClass)
+## Image registry on a PVC (REGISTRY_STORAGE_CLASS, default: the default StorageClass) or, with REGISTRY_STORAGE=s3, in an S3 bucket
 registry:
 	@$(SCRIPTS)/day2-registry.sh
 
@@ -509,11 +513,19 @@ gitops: create-temp-dir
 slb-machineconfig: create-temp-dir
 	@rm -rf $(TMP_DIR)/slb && $(SCRIPTS)/gen-slb-machineconfig.sh $(TMP_DIR)/slb
 
-## Apply the balance-slb pivot to a running cluster - reboots every node, one at a time - CONFIRM=yes
+## Apply the balance-slb pivot to a running cluster: MachineConfig, then one node at a time drain + reboot + verify - CONFIRM=yes
 slb-pivot: slb-machineconfig
-	$(call require_confirm,this replaces the node uplink configuration and reboots every node; the switch ports must NOT be in a LAG)
+	$(call require_confirm,this replaces the node uplink configuration and reboots every node one at a time; the switch ports must NOT be in a LAG)
 	oc apply -f $(TMP_DIR)/slb/
-	@echo "▶ watch: oc get mcp -w    then: make slb-check"
+	@echo "waiting for the MachineConfigPools to pick the files up"; sleep 30
+	oc wait mcp --all --for=condition=Updated --timeout=45m
+	@$(SCRIPTS)/slb-rollout.sh
+	@echo "▶ make slb-check"
+
+## Reboot (drain, reboot, verify, uncordon) every slb-vlan node that is not on balance-slb yet; resumes an interrupted slb-pivot - CONFIRM=yes
+slb-rollout:
+	$(call require_confirm,this drains and reboots every node that has not applied the balance-slb state)
+	@$(SCRIPTS)/slb-rollout.sh
 
 ## Verify on every node that both bond members are real NICs and br-ex carries the node address
 slb-check:

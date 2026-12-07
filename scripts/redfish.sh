@@ -42,7 +42,14 @@ load_secrets
 
 id=$(resolve_host "$node")
 a="${id}_BMC_ADDRESS"; url="${!a:?${a} not set}"
-url="${url#redfish+}"; url="${url#redfish-virtualmedia+}"
+# every form install-config accepts: redfish+https://, redfish-virtualmedia+https://, and the bare
+# redfish://, redfish-virtualmedia://, idrac-virtualmedia://, ilo5-virtualmedia:// (https implied)
+case "$url" in
+  *+http://*|*+https://*) url="${url#*+}" ;;
+  http://*|https://*) ;;
+  *://*) url="https://${url#*://}" ;;
+  *) echo "redfish: ${a}=$url is not a URL" >&2; exit 1 ;;
+esac
 v="${id}_VMEDIA"; vmedia="${!v:-${url%/Systems/*}/Managers/1/VirtualMedia/Cd}"
 
 rf() { # rf <method> <url> [json]   (RF_TIMEOUT overrides the 90 s limit)

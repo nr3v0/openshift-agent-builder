@@ -1,0 +1,12 @@
+openshift-agent-builder
+
+This repository includes files from other projects:
+
+postinstall/20-storage/nfs-csi/driver/
+  csi-nfs-controller.yaml, csi-nfs-node.yaml, csi-nfs-driverinfo.yaml, rbac-csi-nfs.yaml
+  From csi-driver-nfs v4.13.1, deploy/v4.13.1
+  https://github.com/kubernetes-csi/csi-driver-nfs
+  Copyright The Kubernetes Authors. Licensed under the Apache License, Version 2.0.
+  Modified: the argument --mount-permissions=0 was added to the nfs container in
+  csi-nfs-controller.yaml and csi-nfs-node.yaml, and explanatory comments were added.
+  The namespace is changed at build time by kustomization.yaml.

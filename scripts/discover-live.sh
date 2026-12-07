@@ -83,7 +83,8 @@ base_iso() { # print the path of the RHCOS live ISO for this release, downloadin
   dir="$root/tmp/rhcos"; mkdir -p "$dir"; f="$dir/${url##*/}"
   if [ ! -f "$f.ok" ]; then
     say "downloading $url (about 800 MB, once)"
-    curl -fL -# --retry 3 -C - -o "$f.part" "$url" >&2
+    local bar=-sS; [ ! -t 2 ] || bar='-#'   # a progress bar only when someone is watching
+    curl -fL "$bar" --retry 3 -C - -o "$f.part" "$url" >&2
     echo "$sum  $f.part" | sha256sum -c --quiet - >&2 || die "discover-live: checksum mismatch for $f.part - delete it and retry"
     mv "$f.part" "$f"; : > "$f.ok"
   fi
@@ -238,17 +239,6 @@ fi
 sleep "$lldp_wait"
 lldp=$(nmcli -t -e no -f all device lldp list 2>/dev/null)
 : > "$w/seen"; : > "$w/heard"; : > "$w/lacp"; : > "$w/probe"
-if [ "$capture" = yes ]; then
-  cap=$(nft -j list table netdev discover 2>/dev/null)
-  nft delete table netdev discover 2>/dev/null
-  for n in $phys; do ip link set "$n" promisc off 2>/dev/null; done
-  # port  vlan  frames
-  jq -r '.nftables[] | .set? | select(.name == "vlans") | .elem[]? | [.elem.val.concat[0], .elem.val.concat[1], .elem.counter.packets] | @tsv' <<<"$cap" > "$w/seen" 2>/dev/null
-  # port  system-mac  key  state  frames   (raw payload comes back as numbers or 0x strings)
-  jq -r 'def num: if type == "number" then . else (tostring | ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c > 96 then $c - 87 elif $c > 64 then $c - 55 else $c - 48 end))) end;
-         def mac: num as $n | [range(5; -1; -1) | ($n / pow(256; .) | floor) % 256] | map(. as $b | "0123456789abcdef" | .[($b / 16 | floor):($b / 16 | floor) + 1] + .[($b % 16):($b % 16) + 1]) | join(":");
-         .nftables[] | .set? | select(.name == "lacp") | .elem[]? | [.elem.val.concat[0], (.elem.val.concat[1] | mac), (.elem.val.concat[2] | num), (.elem.val.concat[3] | num), .elem.counter.packets] | @tsv' <<<"$cap" > "$w/heard" 2>/dev/null
-fi
 # every VLAN the switch names in LLDP (nmcli shows only the first one; D-Bus has the list)
 for n in $phys; do
   p=$(nmcli -g GENERAL.DBUS-PATH device show "$n" 2>/dev/null)
@@ -258,7 +248,9 @@ for n in $phys; do
            (((.["ieee-802-1-vlans"].data // []) | map((.vid.data | tostring) + (if (.name.data // "") != "" then "(" + .name.data + ")" else "" end)) | join(" ")) as $l | if $l == "" then "-" else $l end)] | @tsv' \
     > "$w/lldp.$n" 2>/dev/null
 done
-printf 'INFO\t%s\t%s\t%s\t%s\t%s\n' "$(v "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null | t)")" "$(v "$(cat /sys/class/dmi/id/product_name 2>/dev/null | t)")" \
+dmi() { local f x; for f in "$@"; do x=$(cat "/sys/class/dmi/id/$f" 2>/dev/null | t); [ -z "$x" ] || { printf '%s' "$x"; return; }; done; }
+# a replaced system board can leave the system vendor and product blank: fall back to board and chassis
+printf 'INFO\t%s\t%s\t%s\t%s\t%s\n' "$(v "$(dmi sys_vendor board_vendor chassis_vendor)")" "$(v "$(dmi product_name board_name)")" \
   "$(v "$(cat /sys/class/dmi/id/product_serial 2>/dev/null | t)")" "$([ -d /sys/firmware/efi ] && echo UEFI || echo BIOS)" "$(uname -r)"
 for n in $phys; do
   s=/sys/class/net/$n
@@ -331,10 +323,23 @@ if [ "$lacp_probe" != no ] && [ -n "$idle" ] && ip link add lacpprobe type bond 
     ip link set "$n" down; ip link set "$n" master lacpprobe
   done
   ip link set lacpprobe up
-  sleep 10
+  sleep 15
   bond_partners lacpprobe probe >> "$w/lacp"
   ip link del lacpprobe 2>/dev/null
   for n in $idle; do nmcli device set "$n" managed yes >/dev/null 2>&1; nmcli connection up "probe-$n" >/dev/null 2>&1; done
+fi
+# Read the capture only now, after the LACP probe: a switch keeps a port-channel member suspended
+# until LACP is up, so an idle port passes its VLANs only while it sits in the temporary bond.
+if [ "$capture" = yes ]; then
+  cap=$(nft -j list table netdev discover 2>/dev/null)
+  nft delete table netdev discover 2>/dev/null
+  for n in $phys; do ip link set "$n" promisc off 2>/dev/null; done
+  # port  vlan  frames
+  jq -r '.nftables[] | .set? | select(.name == "vlans") | .elem[]? | [.elem.val.concat[0], .elem.val.concat[1], .elem.counter.packets] | @tsv' <<<"$cap" > "$w/seen" 2>/dev/null
+  # port  system-mac  key  state  frames   (raw payload comes back as numbers or 0x strings)
+  jq -r 'def num: if type == "number" then . else (tostring | ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c > 96 then $c - 87 elif $c > 64 then $c - 55 else $c - 48 end))) end;
+         def mac: num as $n | [range(5; -1; -1) | ($n / pow(256; .) | floor) % 256] | map(. as $b | "0123456789abcdef" | .[($b / 16 | floor):($b / 16 | floor) + 1] + .[($b % 16):($b % 16) + 1]) | join(":");
+         .nftables[] | .set? | select(.name == "lacp") | .elem[]? | [.elem.val.concat[0], (.elem.val.concat[1] | mac), (.elem.val.concat[2] | num), (.elem.val.concat[3] | num), .elem.counter.packets] | @tsv' <<<"$cap" > "$w/heard" 2>/dev/null
 fi
 # SW  port  lacp-status  lag-id  lacp-text  lldp-pvid  lldp-vlans  tagged-vlans-seen  vlans-answered  vlans-silent
 for n in $phys; do
@@ -380,6 +385,15 @@ while IFS=$'\t' read -r name model serial wwn size media tran; do
       if [ "$(readlink -f "$l")" = "/dev/$name" ]; then byid="$l"; break 2; fi
     done
   done
+  [ "$size" -gt 0 ] || continue                     # an empty card reader is not a disk
+  # WWN: the kernel's value comes from the controller, and behind a RAID controller it is the
+  # controller's invention. udev's wwn- link is what /dev/disk/by-id will show: trust that.
+  case "$byid" in
+    /dev/disk/by-id/wwn-*) wwn="${byid#/dev/disk/by-id/wwn-}" ;;
+    *) case "$wwn" in 0x*) [ -e "/dev/disk/by-id/wwn-$wwn" ] || wwn=- ;; esac ;;
+  esac
+  case "$wwn" in 0x0000000000000000|0x) wwn=- ;; esac
+  [ "$tran" != - ] || tran=$(v "$(udevadm info -q property -n "/dev/$name" 2>/dev/null | sed -n 's/^ID_BUS=//p' | head -1)")
   parts=$(lsblk -n -o TYPE "/dev/$name" | grep -c part)
   fs=$(lsblk -n -o FSTYPE "/dev/$name" | grep -v '^$' | sort -u | xargs | tr ' ' ',')
   mnt=$(lsblk -n -o MOUNTPOINT "/dev/$name" | grep -v '^$' | head -1)
@@ -448,6 +462,12 @@ do_gather() {
   def_nic2=$(awk -F'\t' -v m="${mac_2,,}" 'm != "" && tolower($2) == m { print NR; exit }' "$work/nics.tsv")
   # shellcheck source=discover-common.sh
   . "$here/discover-common.sh"
+
+  # LIST=yes chooses nothing; the ports the env block names are then the ones to judge
+  if [ -n "$list" ] && [ -z "${nicid1:-}" ] && [ -n "$def_nic1" ]; then
+    nicid1=$(sed -n "${def_nic1}p" "$work/nics.tsv" | cut -f1)
+    [ -z "$def_nic2" ] || nicid2=$(sed -n "${def_nic2}p" "$work/nics.tsv" | cut -f1)
+  fi
 
   # what the chosen ports mean for the layout
   sw() { awk -F'\t' -v n="$1" -v c="$2" '$1 == n { print $c }' "$work/sw.tsv"; }

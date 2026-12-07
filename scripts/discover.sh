@@ -124,6 +124,9 @@ JQ_LIB='
     | ([$i[] | select(.DurableNameFormat == "NAA") | "0x" + (.DurableName | hex)][0])
       // ([$i[] | select(.DurableNameFormat == "EUI" or .DurableNameFormat == "NGUID") | "eui." + (.DurableName | hex)][0])
       // "-";
+  # MegaRAID-family controllers (Dell PERC and others) invent a SAS address 0x44332211<nn>000000 for
+  # each SATA drive and report it as the WWN. The operating system never sees it.
+  def realwwn: wwn | if test("^0x44332211[0-9a-f]{2}000000$") then "-" else . end;
   def gb: if . == null then "-" else (. / 1e9 | floor) end;
 '
 
@@ -131,7 +134,8 @@ JQ_LIB='
 redfish_discover() {
   local root sys sysj mgr e s sj d v vols c seen_hpe=""
   root=$(must /redfish/v1/)
-  vendor=$(jq -r '.Vendor // (.Oem // {} | keys[0]) // "unknown"' <<<"$root")
+  # a replaced system board can leave Vendor, Manufacturer and Model blank: fall back to the Oem key
+  vendor=$(jq -r '[(.Vendor // "" | gsub("^ +| +$"; "")), ((.Oem // {}) | keys[0] // ""), "unknown"] | map(select(. != "")) | .[0]' <<<"$root")
   case "$bmc_path" in
     */redfish/v1/Systems/*) sys="/redfish/v1/Systems/${bmc_path#*/redfish/v1/Systems/}"; sys="${sys%/}" ;;
     *) sys=$(must /redfish/v1/Systems | members | head -1) ;;
@@ -139,8 +143,10 @@ redfish_discover() {
   [ -n "$sys" ] || die "discover: $bmc_host lists no system under /redfish/v1/Systems"
   sys="${sys%/}"
   sysj=$(must "$sys")
-  model=$(jq -r "$JQ_LIB"'"\(.Manufacturer | clean) \(.Model | clean)"' <<<"$sysj")
-  serial=$(jq -r "$JQ_LIB"'.SerialNumber | clean' <<<"$sysj")
+  model=$(jq -r --arg v "$vendor" "$JQ_LIB"'"\(.Manufacturer | clean | if . == "-" then $v else . end) \(.Model | clean)"' <<<"$sysj")
+  # Dell: SerialNumber is the system board's; the service tag, which is what the operating system
+  # reports as the product serial, is in SKU
+  serial=$(jq -r "$JQ_LIB"'if (.Oem.Dell // null) != null and (.SKU | clean) != "-" then (.SKU | clean) else (.SerialNumber | clean) end' <<<"$sysj")
   bmc_hostname=$(jq -r '.HostName // ""' <<<"$sysj")
   power=$(jq -r '.PowerState // "unknown"' <<<"$sysj")
 
@@ -178,13 +184,14 @@ redfish_discover() {
     sj=$(get "$s") || continue
     c=$(jq -r "$JQ_LIB"'.Id | clean' <<<"$sj")
     for d in $(jq -r '.Drives[]?."@odata.id" // empty' <<<"$sj"); do
-      get "$d" | jq -r --arg c "$c" "$JQ_LIB"'["drive", (.Id | clean), (.Model | clean), (.SerialNumber | clean), wwn, (.CapacityBytes | gb),
+      get "$d" | jq -r --arg c "$c" "$JQ_LIB"'["drive", (.Id | clean), (.Model | clean), (.SerialNumber | clean), realwwn, (.CapacityBytes | gb),
         (.MediaType | clean), (.Protocol | clean), $c] | map(tostring) | @tsv' >> "$work/disks.tsv" || true
     done
     vols=$(jq -r '.Volumes."@odata.id" // empty' <<<"$sj")
     [ -n "$vols" ] || continue
     for v in $(get "$vols" | members); do
-      get "$v" | jq -r --arg c "$c" "$JQ_LIB"'["volume", (.Id | clean), (.Name | clean), "-", wwn, (.CapacityBytes | gb),
+      # a RawDevice "volume" is a pass-through (non-RAID) drive listed a second time: the drive row is the truth
+      get "$v" | jq -r --arg c "$c" "$JQ_LIB"'select((.VolumeType // "") != "RawDevice") | ["volume", (.Id | clean), (.Name | clean), "-", wwn, (.CapacityBytes | gb),
         "-", (.RAIDType // .VolumeType | clean), $c] | map(tostring) | @tsv' >> "$work/disks.tsv" || true
     done
   done
@@ -238,5 +245,10 @@ case "$protocol" in
 esac
 
 source_desc="$bmc_host ($protocol, $vendor)"
+if [ "${power,,}" != on ]; then
+  say "ℹ The machine is powered off: link state and speed are what the BMC sees on standby power or"
+  say "  remembers, not what the operating system will see."
+  [ -s "$work/disks.tsv" ] || [ "$protocol" != redfish ] || say "ℹ No drives listed. Some BMCs (HPE iLO) only know the drives after the server has been through POST since the BMC last restarted: power it on once, or use make discover-live."
+fi
 # shellcheck source=discover-common.sh
 . "$here/discover-common.sh"

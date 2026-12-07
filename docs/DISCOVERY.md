@@ -210,7 +210,7 @@ nothing, or works on one port only. Three sources, in order of authority:
 
 1. **The live layout is an LACP bond** (`bond-lacp-vlan`, or `bond` with `BOND_MODE=802.3ad`):
    the kernel's own record of what the switch answered, per port.
-2. **Idle ports with link:** they are put in a throw-away 802.3ad bond for ten seconds, without
+2. **Idle ports with link:** they are put in a throw-away 802.3ad bond for fifteen seconds, without
    an address, and the answer is read the same way. This also gets an answer from a switch in
    LACP *passive* mode, which never speaks first. `LACP_PROBE=no` skips it.
 3. **A port carrying the live connection in a non-LACP layout** is only listened on: a switch in
@@ -278,17 +278,30 @@ Set `RHCOS_LIVE_ISO=/path/to/rhcos-live.x86_64.iso` to use an ISO you carried in
 # Seen on real hardware
 
 Differences between what the BMC says and what the machine says, from running both stages on a
-Dell 14G (iDRAC 9, PERC) and an HPE Gen10 (iLO 5, Smart Array). They are the reason stage 2 exists.
+Dell 14G (iDRAC 9, PERC) and an HPE Gen10 (iLO 5, Smart Array). They are the reason stage 2
+exists, and the scripts handle each of them as described.
 
-- **Link state from a powered-off machine means little.** iDRAC reports no link and speed 0 for
-  every port; iLO reports `LinkUp` for the ports with standby power. Stage 2 reports the real state.
-- **iLO 5 lists no drives while the server is off.** Powered on, the Smart Array drives appear,
-  without WWNs. Use the serial, or stage 2.
-- **A RAID controller's WWN is not the disk's.** For pass-through (non-RAID) drives, iDRAC shows a
-  WWN made up by the controller, and each drive a second time as a "volume" without identifiers.
-  The operating system sees the drive's own WWN. The serial number agrees in both stages:
-  prefer `BMnn_ROOT_SERIAL` behind a controller, and take `/dev/disk/by-id` paths from stage 2 only.
+- **Link state from a powered-off machine means little.** iDRAC reports every port down; iLO
+  reports `LinkUp` for ports with standby power, at speed 0. Stage 1 says so when the machine is
+  off. Stage 2 reports the real state.
+- **iLO lists drives only after the server has been through POST** since the iLO last restarted.
+  Stage 1 prints a hint when a powered-off machine shows none. Smart Array drives carry no WWN at
+  the BMC: use the serial, or stage 2.
+- **A RAID controller's WWN is not the disk's.** MegaRAID-family controllers (PERC) invent an
+  address of the form `0x44332211nn000000` for each SATA drive; stage 1 shows `-` instead. The
+  kernel's own WWN field behind a Smart Array is the controller's too; stage 2 shows the WWN that
+  `/dev/disk/by-id/wwn-*` carries, or `-` when there is no such link. The serial number agrees in
+  both stages: prefer `BMnn_ROOT_SERIAL` behind a controller.
+- **Pass-through (non-RAID) drives are listed twice by iDRAC**, once as a drive and once as a
+  `RawDevice` volume without identifiers. Stage 1 drops the second listing.
+- **Which serial is the machine's.** On Dell, Redfish `SerialNumber` is the system board's and the
+  service tag is in `SKU`; the operating system reports the service tag. Stage 1 shows the service
+  tag so both stages agree. A replaced system board can leave vendor and model blank in both the
+  BMC and DMI: the header then falls back to the BMC's OEM name and the board name.
 - **Stage 1 names ports by the BMC's ids**, in the BMC's order; only stage 2 knows `eno3`.
-- **With `LIST=yes` no ports are chosen, so the LACP and VLAN verdict lines are not printed.** The
-  per-port lines are; pass `NIC1=` and `NIC2=` (or answer the questions) to get the verdicts.
-- **Card readers show up as 0 GB disks** in stage 2. Ignore them.
+- **Idle ports of a port-channel pass no VLANs until LACP is up.** The switch keeps them
+  suspended, so the tagged-frame capture runs until after the temporary LACP bond: the VLANs of a
+  second, unused port-channel are then seen as well.
+- **`LIST=yes` chooses nothing**, so the LACP and VLAN verdicts are given for the ports the env
+  block already names (`BMnn_MAC_1`, `BMnn_MAC_2`).
+- **Empty card readers** (0 GB) are left out of the disk list.

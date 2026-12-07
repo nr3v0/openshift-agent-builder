@@ -79,14 +79,15 @@ Run it before the last node boots; the install starts by itself once every host 
 **`NETDEV WATCHDOG: ... transmit queue 0 timed out` scrolling on the console**
 The NIC's transmitter hangs and the driver resets it every few seconds; the API becomes unreliable
 and the switch reports port flapping. See "NIC offload quirks" in
-[NETWORK-LAYOUTS.md](NETWORK-LAYOUTS.md) (`NIC_TSO_SG_OFF`). Runtime test on one node:
+[NETWORK-LAYOUTS.md](NETWORK-LAYOUTS.md) (`NIC_TSO_SG_OFF`). `make nic-check` counts them per NIC. Runtime test on one node:
 `ethtool -K <nic> tso off sg off`, then watch `journalctl -k | grep -c WATCHDOG`.
 
 **A node drops off the network the moment an extra NIC is cabled**
 NetworkManager activates "Wired connection 1" on any NIC without a profile: it takes a DHCP lease
 and adds a second default route, and replies leave by the wrong interface. On the node:
 `nmcli device disconnect <nic>; nmcli device set <nic> managed no` (until the next reboot). Give
-every cabled NIC a profile, as a bond member or with addressing disabled, before it has link.
+every cabled NIC a profile, as a bond member or with addressing disabled, before it has link:
+`NIC_UNUSED` (or `BMnn_NIC_UNUSED`) in `cluster.env` does that at install time.
 
 **Login banner "MISPLACED FIRSTBOOT NETWORK CONFIGURATION DETECTED"**
 Harmless. The installer in the agent ISO handed the network configuration to the first boot the

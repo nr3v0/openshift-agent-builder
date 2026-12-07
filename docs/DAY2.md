@@ -24,6 +24,22 @@ idempotent: re-running after a failure continues.
 
 The numbers are the apply order; gaps leave room for your own.
 
+Finish with `make smoke-test`. The operators report Available without using what they manage: a
+registry on S3 can be "ready" while every push fails, and a StorageClass exists whether or not the
+server behind it accepts writes. The smoke test binds a PVC and writes to it, builds and pushes an
+image, and pulls it on every other node, in a namespace it removes again.
+
+### MachineConfigs and reboots
+
+Do not assume a MachineConfig reboots the nodes. The Machine Config Operator decides per change,
+and OpenShift 5.0 applies a MachineConfig that only adds or changes files outside its known list
+with no reboot ("post config change action: None" in the machine-config-daemon log): the pool goes
+Updated within a minute or two and the file is on disk, but anything that reads it only at boot has
+not happened. That is the case for `/etc/nmstate/openshift/*.yml` (the balance-slb pivot, handled
+by `make slb-pivot`), and for kernel arguments or systemd units only when they are delivered as
+plain files. After applying such a MachineConfig, check the effect on a node, not the pool status,
+and reboot one node at a time (drain, reboot, verify, uncordon) when it is needed.
+
 ## nmstate
 
 Installs the Kubernetes NMState operator and an `NMState` instance. Nothing is configured with it

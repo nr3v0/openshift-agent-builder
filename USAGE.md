@@ -48,6 +48,7 @@ example `make storage STORAGE=lvms`.
 | `make validate` | env file syntax, required variables, credential files readable, tools present and matching `RELEASE_VERSION`. No network access | |
 | `make clients` | downloads `openshift-install`, `oc`, `butane`, `yq` for `RELEASE_VERSION` into `bin/` | internet |
 | `make dns-check` | `api`, `api-int`, a `*.apps` name and every node (A and PTR) against the first of `NAMESERVERS` | `dig` |
+| `make nic-check` | from every node over ssh: per physical NIC the driver, speed, MTU, TSO and scatter-gather state, error and drop counters, and transmit watchdogs since boot (any watchdog fails the check) | node addresses, `SSH_PRIVATE_KEY_FILE` |
 | `make mtu-check` | from every node over ssh: full-size, don't-fragment pings (`MACHINE_MTU`) to the gateway and the other nodes. Works on nodes running the agent ISO and on installed nodes | nodes booted, ssh as `core` |
 
 ## 2. Find out what the hardware is (optional)
@@ -174,6 +175,7 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 | `make storage-status` | health of that backend | |
 | `make storage-wipe CONFIRM=yes` | wipes every `BMnn_DATA_DEVICES` disk on its node | disks you mean to lose |
 | `make registry` | image registry on a PVC, or in an S3 bucket with `REGISTRY_STORAGE=s3` | PVC: a StorageClass (`REGISTRY_STORAGE_CLASS`, default the cluster's default). S3: `S3_ENDPOINT`, `S3_BUCKET_NAME`, optional `S3_REGION`, `S3_CA_FILE`, `REGISTRY_REPLICAS`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `secrets.env` |
+| `make smoke-test` | proves storage and registry by using them: a PVC on the default StorageClass that a pod writes to, an image built and pushed, then pulled and run on every other node; one throwaway namespace, removed afterwards | `SMOKE_IMAGE` (default `registry.access.redhat.com/ubi9/ubi-minimal`), `SMOKE_TIMEOUT` (300), `SMOKE_KEEP=1` |
 | `make virt` | OpenShift Virtualization | |
 | `make auth-htpasswd` | htpasswd identity provider | `HTPASSWD_FILE` |
 | `make cluster-admins` | group `cluster-admins` bound to `cluster-admin` | `CLUSTER_ADMIN_USERS` |
@@ -187,6 +189,8 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 | `make slb-pivot CONFIRM=yes` | applies them, waits for the pools, then drains, reboots and verifies one node at a time (`scripts/slb-rollout.sh`). The switch ports must not be in a LAG |
 | `make slb-rollout CONFIRM=yes` | only the per-node reboot step, for nodes that are not on balance-slb yet; resumes an interrupted pivot |
 | `make slb-check` | verifies on every node that both bond members are real NICs and `br-ex` has the node address |
+
+`NIC_UNUSED` (space-separated interface names, or `BMnn_NIC_UNUSED` for one host) gives spare NICs a profile with no addressing, so NetworkManager does not take a DHCP lease on them when they get link.
 
 `NIC_TSO_SG_OFF` (space-separated interface names) turns TSO and scatter-gather off on those NICs in the install config and the pivot; see "NIC offload quirks" in [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md).
 

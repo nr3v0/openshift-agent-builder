@@ -9,6 +9,8 @@
 #            Operator turns the disks into block PVs, ODF consumes them.
 #   odf-tnf  ODF on a two-node cluster with fencing: static local PVs, a DRBD-replicated partition
 #            for the floating Ceph monitor (ODF_MON_DEVICE), then the StorageCluster.
+#   nfs-csi  csi-driver-nfs against an existing NFS export (NFS_SERVER, NFS_SHARE). No disks on the
+#            nodes are used; volumes are directories on the export, shared (RWX) capable.
 #   none     Nothing; bring your own.
 #
 # Every step is idempotent: re-running `install` after a failure resumes rather than repeats.
@@ -158,6 +160,24 @@ install_odf_tnf() {
   storagecluster "$P/odf-tnf/storagecluster.yaml.tpl" "$i"
 }
 
+install_nfs_csi() {
+  : "${NFS_SERVER:?NFS_SERVER is not set (address of the NFS server)}" "${NFS_SHARE:?NFS_SHARE is not set (exported path, e.g. /ocp)}"
+  export NFS_SUBDIR="${NFS_SUBDIR:-${CLUSTER_NAME:?}}" NFS_MOUNT_OPTIONS="${NFS_MOUNT_OPTIONS:-nfsvers=4.1,hard}"
+  oc apply -k "$P/nfs-csi/driver"
+  oc rollout status deploy/csi-nfs-controller -n csi-driver-nfs --timeout=600s
+  oc rollout status ds/csi-nfs-node -n csi-driver-nfs --timeout=600s
+  # StorageClass parameters are immutable: an existing class is kept, and a different target is an error
+  if oc get sc nfs-csi >/dev/null 2>&1; then
+    local have; have="$(oc get sc nfs-csi -o jsonpath='{.parameters.server}:{.parameters.share}')"
+    [ "$have" = "$NFS_SERVER:$NFS_SHARE" ] || die "StorageClass nfs-csi exists for $have, not $NFS_SERVER:$NFS_SHARE - delete it first (oc delete sc nfs-csi) if that is intended"
+    echo "StorageClass nfs-csi exists for $have: kept"
+  else
+    "$here/render.sh" "$P/nfs-csi/storageclass.yaml.tpl" | oc apply -f -
+  fi
+  make_default nfs-csi
+  echo "✓ StorageClass nfs-csi is the default: $NFS_SERVER:$NFS_SHARE, volumes under $NFS_SUBDIR/<namespace>/<pvc>"
+}
+
 wipe() {
   need_devices
   if oc get storagecluster -A --no-headers 2>/dev/null | grep -q . || oc get lvmcluster -A --no-headers 2>/dev/null | grep -q .; then
@@ -191,17 +211,19 @@ status() {
           done
         else echo "no drbd-configure ConfigMap (DRBD not set up yet)"; fi
       fi ;;
+    nfs-csi) oc get pods -n csi-driver-nfs -o wide || true
+             oc get sc nfs-csi -o jsonpath='{.parameters.server}:{.parameters.share}/{.parameters.subDir}{"\n"}' || true ;;
     none) echo "STORAGE=none" ;;
   esac
   oc get sc || true
 }
 
-case "$STORAGE" in lvms|odf|odf-tnf|none) ;; *) die "STORAGE=$STORAGE is not one of lvms, odf, odf-tnf, none" ;; esac
+case "$STORAGE" in lvms|odf|odf-tnf|nfs-csi|none) ;; *) die "STORAGE=$STORAGE is not one of lvms, odf, odf-tnf, nfs-csi, none" ;; esac
 case "$action" in
   install)
     : "${TMP_DIR:?TMP_DIR is not set (run through make)}"
     case "$STORAGE" in
-      lvms) install_lvms ;; odf) install_odf ;; odf-tnf) install_odf_tnf ;;
+      lvms) install_lvms ;; odf) install_odf ;; odf-tnf) install_odf_tnf ;; nfs-csi) install_nfs_csi ;;
       none) echo "ℹ STORAGE=none: nothing to install" ;;
     esac ;;
   wipe) wipe ;;

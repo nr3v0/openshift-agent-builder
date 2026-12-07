@@ -10,6 +10,8 @@
 #   SEARCH_DOMAINS           space-separated -> dns-resolver.config.search (omitted when empty)
 #   MINIMAL_ISO              true|false      -> minimalISO (omitted when empty)
 #   BOOT_ARTIFACTS_BASE_URL  -> bootArtifactsBaseURL (PXE only, omitted when empty)
+#   NIC_TSO_SG_OFF           space-separated interface names -> ethtool TSO and scatter-gather off
+#                            on those ethernet interfaces of every host (omitted when empty)
 
 set -o errexit -o nounset -o pipefail
 
@@ -33,6 +35,13 @@ if [ "$(yq '[.hosts[] | select(.networkConfig | has("dns-resolver"))] | length' 
   if [ -n "$SEARCH_DOMAINS" ]; then
     yq -i "(.hosts[].networkConfig | select(has(\"dns-resolver\")) | .[\"dns-resolver\"].config.search) = (strenv(SEARCH_DOMAINS) | $list)" "$out"
   fi
+fi
+
+# NICs whose segmentation offload hangs the transmitter (Realtek RTL8168h on r8169; docs/NETWORK-LAYOUTS.md).
+# nmstate writes this into the NetworkManager profile, so it holds on the ISO and on the installed node.
+export NIC_TSO_SG_OFF="${NIC_TSO_SG_OFF:-}"
+if [ -n "$NIC_TSO_SG_OFF" ]; then
+  yq -i "(.hosts[].networkConfig.interfaces[] | select(.type == \"ethernet\" and ([.name] - (strenv(NIC_TSO_SG_OFF) | $list) | length == 0)) | .ethtool.feature) = {\"tx-tcp-segmentation\": false, \"tx-tcp6-segmentation\": false, \"tx-scatter-gather\": false}" "$out"
 fi
 
 case "${MINIMAL_ISO:-}" in

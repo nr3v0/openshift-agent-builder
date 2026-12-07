@@ -92,6 +92,14 @@ When the pivot happens is `SLB_PIVOT`:
 
 `make slb-machineconfig` renders into `tmp/<cluster>/slb/` for review in either case.
 
+**The MachineConfig alone does not pivot a node.** It only places the file; the node applies it at
+boot. OpenShift 5.0 writes the file and reports the pool Updated *without* rebooting, so
+`make slb-pivot` follows the MachineConfig with `scripts/slb-rollout.sh`: one node at a time it
+waits for a settled cluster, drains, reboots, checks that `br-phy` exists with both members
+physical, and uncordons. A node that already runs `br-phy` is skipped, so the target is safe to
+re-run and `make slb-rollout CONFIRM=yes` resumes after an interruption. If a node does not come
+back right it is left cordoned and the script stops; the other nodes are untouched.
+
 ### Requirements and caveats
 
 - **`BMnn_NIC_1` and `BMnn_NIC_2` must be the real kernel interface names** (`ens1f0`, `eno12399np0`,
@@ -119,6 +127,24 @@ make slb-check        # bond mode, members enabled, members are physical NICs, b
 
 On a node: `ovs-appctl bond/show ovs-bond` should show `bond_mode: balance-slb` and two members
 with `may_enable: true`.
+
+## NIC offload quirks (`NIC_TSO_SG_OFF`)
+
+Some NICs hang their transmitter with TCP segmentation offload and scatter-gather on: the kernel logs
+`NETDEV WATCHDOG: ... transmit queue 0 timed out` every few seconds and the node drops packets. Seen with
+the onboard Realtek RTL8168h/8111h on the in-kernel `r8169` driver once cluster traffic starts.
+
+Set `NIC_TSO_SG_OFF` in `cluster.env` to the affected kernel interface names, space-separated
+(`NIC_TSO_SG_OFF=enp2s0`). `make configs` then adds nmstate `ethtool.feature`
+(`tx-tcp-segmentation`, `tx-tcp6-segmentation`, `tx-scatter-gather`: false) to those ethernet interfaces of
+every host, and `make slb-machineconfig` adds the same to the pivot file, so the setting holds on the ISO,
+on the installed node and after the balance-slb pivot. Interfaces not named keep the driver defaults.
+
+With `MACHINE_MTU` above 1500 the pivot file leaves the block out: `r8169` then turns these features
+off by itself and does not allow them to be set, and nmstate would fail its verification and roll the
+whole pivot back.
+
+Check on a node: `ethtool -k enp2s0 | grep -E 'scatter-gather|tcp-segmentation'`.
 
 ## Adding a layout
 

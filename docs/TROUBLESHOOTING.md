@@ -70,6 +70,29 @@ Wipe the disks. From the debug ISO: `wipefs -af /dev/disk/by-id/...` and
 
 ## Installing
 
+**Small pings pass, but image pulls and API calls hang (`TLS handshake timeout`)**
+Full-size packets are being dropped somewhere: a switch port or gateway interface at a smaller
+MTU, or a NIC that cannot carry a VLAN-tagged full-size frame (seen with USB adapters on the
+generic `cdc_ncm` driver). `make mtu-check` from the live ISO shows which node and which peer.
+Run it before the last node boots; the install starts by itself once every host has registered.
+
+**`NETDEV WATCHDOG: ... transmit queue 0 timed out` scrolling on the console**
+The NIC's transmitter hangs and the driver resets it every few seconds; the API becomes unreliable
+and the switch reports port flapping. See "NIC offload quirks" in
+[NETWORK-LAYOUTS.md](NETWORK-LAYOUTS.md) (`NIC_TSO_SG_OFF`). Runtime test on one node:
+`ethtool -K <nic> tso off sg off`, then watch `journalctl -k | grep -c WATCHDOG`.
+
+**A node drops off the network the moment an extra NIC is cabled**
+NetworkManager activates "Wired connection 1" on any NIC without a profile: it takes a DHCP lease
+and adds a second default route, and replies leave by the wrong interface. On the node:
+`nmcli device disconnect <nic>; nmcli device set <nic> managed no` (until the next reboot). Give
+every cabled NIC a profile, as a bond member or with addressing disabled, before it has link.
+
+**Login banner "MISPLACED FIRSTBOOT NETWORK CONFIGURATION DETECTED"**
+Harmless. The installer in the agent ISO handed the network configuration to the first boot the
+older way (`/boot/coreos-firstboot-network`); the installed RHCOS applied it and left the notice.
+Remove `/etc/motd.d/coreos-warn-misplaced-network.motd` to silence it.
+
 **Where to look**
 `make agent-logs` follows the installer services on the rendezvous host. On any node:
 `ssh core@<node>` then `journalctl -u agent`, `sudo crictl ps`. Once the API is up: `make status`.
@@ -123,6 +146,21 @@ that applies `/etc/nmstate/openshift/*.yml`). Usual causes: a NIC name that does
 wrong VLAN. With `SLB_PIVOT=day2` only the first node is affected; fix the env file, delete the
 MachineConfig (`oc delete mc 10-br-ex-master`), and the node is reverted on its next reboot.
 
+**`make slb-pivot` finished, the pool is Updated, and the nodes still run `bond0`**
+The MachineConfig only places `/etc/nmstate/openshift/<host>.yml`; it is applied at boot, and
+OpenShift 5.0 does not reboot for it (machine-config-daemon log: "post config change action: None").
+`make slb-rollout CONFIRM=yes` reboots the nodes that have not applied it, one at a time.
+
+**A node rebooted into the pivot and is NotReady with no `br-ex` at all**
+`journalctl -b -u nmstate` on the node shows `VerificationError ... desire ..., current 'null'` and
+"Rollbacked to checkpoint": nmstate applied the state, could not read one setting back, and undid
+everything; `ovs-configuration` does not build the default `br-ex` once a per-node file exists.
+Seen with an `ethtool` feature the driver does not allow to be changed. The Machine Config
+Operator will not roll a corrected MachineConfig while that node is NotReady, so: fix the env
+file, `make slb-machineconfig`, copy the node's corrected state out of the rendered MachineConfig
+and `nmstatectl apply` it on the node; once the node is Ready, `oc apply -f tmp/<cluster>/slb/`
+and reboot the node once more to prove it applies at boot.
+
 **Bond is up but one member is not a physical NIC**
 `make slb-check` reports it. `BMnn_NIC_x` is misspelled; OVS created an internal port instead.
 Correct the name, re-render, re-apply.
@@ -160,6 +198,15 @@ names the device and the reason.
 **Registry pod Pending after `make registry`**
 The PVC is unbound: with a `WaitForFirstConsumer` class that is normal until the pod schedules;
 otherwise the StorageClass cannot provide the requested access mode. Set `REGISTRY_ACCESS_MODE`.
+
+**Registry on S3 is Available but every push fails**
+`oc logs deploy/image-registry -n openshift-image-registry | grep s3aws`. With
+`SerializationError: failed to decode REST XML response` the S3 service is not compatible enough
+for multipart uploads (seen with QNAP QuObjects). Use another S3 service, or `REGISTRY_STORAGE=pvc`.
+
+**PVCs on `nfs-csi` stay Pending: `failed to make subdirectory ... read-only file system`**
+The NFS server exports the share read-only to the node network. A mount succeeds and lists the
+share, so test with `mkdir` on a node. Allow read-write for the machine network on the server.
 
 ## Day 2 in general
 

@@ -37,6 +37,12 @@ for id in $(host_ids); do
     "$here/render.sh" "$TEMPLATE_DIR/nmstate-balance-slb.yml.tpl" > "$f"
   yq -i ".[\"dns-resolver\"].config.server = (strenv(NAMESERVERS) | $list)" "$f"
   if [ -n "$SEARCH_DOMAINS" ]; then yq -i ".[\"dns-resolver\"].config.search = (strenv(SEARCH_DOMAINS) | $list)" "$f"; fi
+  # Same NICs as the install config, but only at the standard MTU. Above 1500 r8169 turns these
+  # features off itself and reports them as unchangeable; nmstate then fails verification ("desire 'false',
+  # current 'null'"), rolls the whole pivot back and the node boots without br-ex (docs/TROUBLESHOOTING.md).
+  if [ -n "${NIC_TSO_SG_OFF:-}" ] && [ "${MACHINE_MTU:-1500}" -le 1500 ]; then
+    N="$NIC_TSO_SG_OFF" yq -i "(.interfaces[] | select(.type == \"ethernet\" and ([.name] - (strenv(N) | $list) | length == 0)) | .ethtool.feature) = {\"tx-tcp-segmentation\": false, \"tx-tcp6-segmentation\": false, \"tx-scatter-gather\": false}" "$f"
+  fi
   if [ -n "${SLB_LOCALNET:-}" ]; then
     L="$SLB_LOCALNET" yq -i '.ovn."bridge-mappings" = [{"localnet": strenv(L), "bridge": "br-phy", "state": "present"}]' "$f"
   fi

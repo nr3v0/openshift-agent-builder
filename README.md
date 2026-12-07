@@ -22,8 +22,8 @@ New here? Go to [QUICKSTART.md](QUICKSTART.md). Looking for a particular target?
 | Hardware discovery | from the BMC (Redfish, iLO, iDRAC, IPMI): MACs, disks, virtual media · from a RHCOS live boot with static networking: interface names, by-id disks, LLDP, LACP negotiation, VLANs per port, gateway/MTU/DNS proof, saved as a Markdown report |
 | Boot delivery | ISO copied to a web directory · Redfish virtual media · PXE artifacts · ISO with a console password for debugging |
 | Install-time manifests (`DAY0_MANIFESTS`) | chrony · cluster network MTU · separate `/var` · spare partition · your own files in `custom-openshift/` |
-| Storage (`STORAGE`) | `lvms` · `odf` (3+ nodes) · `odf-tnf` (two-node, DRBD) · `none` |
-| Day 2 | NMState · storage · image registry · OpenShift Virtualization · htpasswd login · OpenShift GitOps with a root Application pointing at your repository |
+| Storage (`STORAGE`) | `lvms` · `odf` (3+ nodes) · `odf-tnf` (two-node, DRBD) · `nfs-csi` (an existing NFS export) · `none` |
+| Day 2 | NMState · storage · image registry (PVC or S3 bucket) · OpenShift Virtualization · htpasswd login · OpenShift GitOps with a root Application pointing at your repository |
 | Disconnected | mirror with oc-mirror v2, `imageDigestSources` and CA in the install config, generated cluster resources applied at install time |
 
 Not covered: dual-stack or IPv6-only networking, cloud platforms, the Assisted Installer service,
@@ -124,5 +124,5 @@ your per-cluster clone.
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE). Provided as is, without warranty: several targets
+Apache License 2.0, see [LICENSE](LICENSE). Third-party files are listed in [NOTICE](NOTICE). Provided as is, without warranty: several targets
 power-cycle machines and wipe disks, and what they act on is whatever your `cluster.env` names.

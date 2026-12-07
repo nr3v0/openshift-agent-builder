@@ -163,7 +163,21 @@ install_odf_tnf() {
 install_nfs_csi() {
   : "${NFS_SERVER:?NFS_SERVER is not set (address of the NFS server)}" "${NFS_SHARE:?NFS_SHARE is not set (exported path, e.g. /ocp)}"
   export NFS_SUBDIR="${NFS_SUBDIR:-${CLUSTER_NAME:?}}" NFS_MOUNT_OPTIONS="${NFS_MOUNT_OPTIONS:-nfsvers=4.1,hard}"
-  oc apply -k "$P/nfs-csi/driver"
+  # Image overrides, by container name; anything not set stays as the manifests have it (upstream).
+  #   NFS_CSI_IMAGE                the driver        (container nfs, controller and node plugin)
+  #   NFS_CSI_PROVISIONER_IMAGE    csi-provisioner   NFS_CSI_RESIZER_IMAGE     csi-resizer
+  #   NFS_CSI_SNAPSHOTTER_IMAGE    csi-snapshotter   NFS_CSI_LIVENESS_IMAGE    liveness-probe
+  #   NFS_CSI_REGISTRAR_IMAGE      node-driver-registrar
+  local out pair c v
+  out=$(oc kustomize "$P/nfs-csi/driver") || die "nfs-csi: kustomize failed"
+  for pair in nfs:NFS_CSI_IMAGE csi-provisioner:NFS_CSI_PROVISIONER_IMAGE csi-resizer:NFS_CSI_RESIZER_IMAGE \
+              csi-snapshotter:NFS_CSI_SNAPSHOTTER_IMAGE liveness-probe:NFS_CSI_LIVENESS_IMAGE node-driver-registrar:NFS_CSI_REGISTRAR_IMAGE; do
+    c=${pair%%:*}; v=${pair##*:}
+    [ -n "${!v:-}" ] || continue
+    echo "nfs-csi: $c image ${!v}"
+    out=$(echo "$out" | C="$c" I="${!v}" yq '(select(.kind == "Deployment" or .kind == "DaemonSet") | .spec.template.spec.containers[] | select(.name == strenv(C)) | .image) = strenv(I)')
+  done
+  echo "$out" | oc apply -f -
   oc rollout status deploy/csi-nfs-controller -n csi-driver-nfs --timeout=600s
   oc rollout status ds/csi-nfs-node -n csi-driver-nfs --timeout=600s
   # StorageClass parameters are immutable: an existing class is kept, and a different target is an error

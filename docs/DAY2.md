@@ -83,6 +83,17 @@ StorageClass `nfs-csi` becomes the default, with a `VolumeSnapshotClass` `csi-nf
 
 - Each volume is a directory: `<NFS_SHARE>/<NFS_SUBDIR>/<namespace>/<pvc name>`. `NFS_SUBDIR`
   defaults to the cluster name, so several clusters can share one export.
+- `NFS_CSI_IMAGE` replaces the driver image. The default is upstream
+  `registry.k8s.io/sig-storage/nfsplugin`; Red Hat's build of the same driver is
+  `registry.redhat.io/openshift5/ose-csi-driver-nfs-rhel9` (same flags, RHEL base, pulled with the
+  cluster pull secret). Pin it by digest: `skopeo inspect docker://<image>:v5.0 | jq -r .Digest`.
+  It is an image, not a supported operator.
+- The five sidecars can be replaced the same way: `NFS_CSI_PROVISIONER_IMAGE`,
+  `NFS_CSI_RESIZER_IMAGE`, `NFS_CSI_SNAPSHOTTER_IMAGE`, `NFS_CSI_LIVENESS_IMAGE`,
+  `NFS_CSI_REGISTRAR_IMAGE`. Red Hat's builds are `registry.redhat.io/openshift5/ose-csi-external-provisioner-rhel9`,
+  `ose-csi-external-resizer-rhel9`, `ose-csi-external-snapshotter-rhel9`, `ose-csi-livenessprobe-rhel9`
+  and `ose-csi-node-driver-registrar-rhel9`; they accept the arguments the manifests pass. With all
+  six set nothing is pulled from `registry.k8s.io`, which is what a disconnected cluster needs.
 - `NFS_MOUNT_OPTIONS` defaults to `nfsvers=4.1,hard`. The same options are stored in a Secret the
   driver uses when it deletes a volume.
 - `mountPermissions` is `0`: the driver does not chmod; the export's permissions apply. The export

@@ -41,6 +41,14 @@ The file is not a PEM certificate (often a DER file or a chain with stray text).
 The BMC kept the previous image. Eject, insert, check: `make bmc-media-status`.
 `make bmc-boot-iso` does the eject itself. Also check that `ISO_URL` is not served from a cache.
 
+**The image was rebuilt, but the BMC still serves the old one**
+Some virtual-media implementations (KVM-over-IP devices and Redfish shims in front of them more
+often than server BMCs) download the image once and skip the download when a file of the same name
+and size is already stored. A rebuilt agent ISO keeps its name and very often its exact size, so
+the insert "succeeds" and the old image boots. Compare checksums before booting: `sha256sum` of the
+local ISO against what the device holds. If they differ, unmount and delete the stored image on the
+device, then insert again. Publishing under a new file name (`ISO_URL`) for each build avoids it.
+
 **The BMC refuses the one-time boot override**
 Some BMCs reject boot settings while the host is in POST. Power the host off, set the override,
 power on. Some also reject `BootSourceOverrideMode`; leave `BOOT_MODE` unset.
@@ -54,6 +62,14 @@ requests? `make publish-iso` verifies the URL from the workstation only.
 Wrong MAC, wrong VLAN, LACP not negotiated, or wrong `MACHINE_PREFIX`/`GATEWAY`. Build a debug
 ISO with `make iso-password`, boot it, log in as `core` on the console and look:
 `ip -br addr`, `nmcli`, `journalctl -u NetworkManager`, `cat /proc/net/bonding/bond0`.
+
+**Other machines on the same switch lose the network for 20 seconds or more while a node boots**
+Ethernet flow control. A NIC that is powered but not yet driven (firmware, early boot, a hung OS)
+can send pause frames continuously; a switch with flow control enabled honours them, its buffers
+fill, and it stops forwarding for unrelated ports too. It looks like a switch or uplink failure
+that coincides with a power-on. Disable flow control on the switch ports of the node (all of them,
+before the node is first powered on), then repeat the boot while pinging the gateway from another
+machine. Small NICs and USB adapters are the usual senders.
 
 **LACP bond never comes up in the installer**
 The switch suspends ports that send no LACPDUs. Enable LACP fallback / "no lacp suspend-individual"

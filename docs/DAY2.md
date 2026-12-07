@@ -94,6 +94,8 @@ StorageClass `nfs-csi` becomes the default, with a `VolumeSnapshotClass` `csi-nf
   `ose-csi-external-resizer-rhel9`, `ose-csi-external-snapshotter-rhel9`, `ose-csi-livenessprobe-rhel9`
   and `ose-csi-node-driver-registrar-rhel9`; they accept the arguments the manifests pass. With all
   six set nothing is pulled from `registry.k8s.io`, which is what a disconnected cluster needs.
+  The v4.13.6 manifests were run on a cluster (OpenShift 5.0.1) with the six Red Hat builds only;
+  the upstream default images were not run there.
 - `NFS_MOUNT_OPTIONS` defaults to `nfsvers=4.1,hard`. The same options are stored in a Secret the
   driver uses when it deletes a volume.
 - `mountPermissions` is `0`: the driver does not chmod; the export's permissions apply. The export

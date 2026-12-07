@@ -274,3 +274,21 @@ console and pass `LIVE_IP=<address>` to `discover-live-gather`.
 Set `RHCOS_LIVE_ISO=/path/to/rhcos-live.x86_64.iso` to use an ISO you carried in, and have the
 `coreos-installer` binary on `PATH` (or its image in a registry `podman` can reach,
 `COREOS_INSTALLER_IMAGE=`).
+
+# Seen on real hardware
+
+Differences between what the BMC says and what the machine says, from running both stages on a
+Dell 14G (iDRAC 9, PERC) and an HPE Gen10 (iLO 5, Smart Array). They are the reason stage 2 exists.
+
+- **Link state from a powered-off machine means little.** iDRAC reports no link and speed 0 for
+  every port; iLO reports `LinkUp` for the ports with standby power. Stage 2 reports the real state.
+- **iLO 5 lists no drives while the server is off.** Powered on, the Smart Array drives appear,
+  without WWNs. Use the serial, or stage 2.
+- **A RAID controller's WWN is not the disk's.** For pass-through (non-RAID) drives, iDRAC shows a
+  WWN made up by the controller, and each drive a second time as a "volume" without identifiers.
+  The operating system sees the drive's own WWN. The serial number agrees in both stages:
+  prefer `BMnn_ROOT_SERIAL` behind a controller, and take `/dev/disk/by-id` paths from stage 2 only.
+- **Stage 1 names ports by the BMC's ids**, in the BMC's order; only stage 2 knows `eno3`.
+- **With `LIST=yes` no ports are chosen, so the LACP and VLAN verdict lines are not printed.** The
+  per-port lines are; pass `NIC1=` and `NIC2=` (or answer the questions) to get the verdicts.
+- **Card readers show up as 0 GB disks** in stage 2. Ignore them.

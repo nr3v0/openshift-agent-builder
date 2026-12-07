@@ -47,7 +47,7 @@ example `make storage STORAGE=lvms`.
 | `make showconfig` | prints what the Makefile sees: cluster, network, one line per host, day-2 choices. No secret is read or printed | |
 | `make validate` | env file syntax, required variables, credential files readable, tools present and matching `RELEASE_VERSION`. No network access | |
 | `make clients` | downloads `openshift-install`, `oc`, `butane`, `yq` for `RELEASE_VERSION` into `bin/` | internet |
-| `make dns-check` | `api`, `api-int`, a `*.apps` name and every node (A and PTR) against the first of `NAMESERVERS`. Expects the VIPs, or `DNS_API_IP` / `DNS_INGRESS_IP` when a load balancer sits in front of them | `dig` |
+| `make dns-check` | `api`, `api-int`, a `*.apps` name and every node (A and PTR) against the first of `NAMESERVERS`. Expects the VIPs, or `DNS_API_IP` / `DNS_INGRESS_IP` when a load balancer sits in front of them. A wrong or missing `api`, `api-int` or `*.apps` record fails; node records only warn (⚠). `NODE_DOMAIN` says where the node names live | `dig` |
 | `make nic-check` | from every node over ssh: per physical NIC the driver, speed, MTU, TSO and scatter-gather state, error and drop counters, and transmit watchdogs since boot (any watchdog fails the check) | node addresses, `SSH_PRIVATE_KEY_FILE` |
 | `make mtu-check` | from every node over ssh: full-size, don't-fragment pings (`MACHINE_MTU`) to the gateway and the other nodes. Works on nodes running the agent ISO and on installed nodes | nodes booted, ssh as `core` |
 

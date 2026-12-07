@@ -75,7 +75,7 @@ CephFS (`ocs-storagecluster-cephfs`) provides shared volumes.
 
 ### `nfs-csi`
 
-[csi-driver-nfs](https://github.com/kubernetes-csi/csi-driver-nfs) v4.13.1 against an NFS export
+[csi-driver-nfs](https://github.com/kubernetes-csi/csi-driver-nfs) v4.13.6 against an NFS export
 you already have: `NFS_SERVER` and `NFS_SHARE`. No disks on the nodes are involved, so there is
 nothing in `BMnn_DATA_DEVICES` and nothing to wipe. The driver runs in namespace `csi-driver-nfs`
 (the upstream manifests, plus the privileged SCC its service accounts need on OpenShift).

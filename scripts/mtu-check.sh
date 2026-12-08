@@ -8,7 +8,7 @@
 # an install it shows up as image pulls and API calls that hang (TLS handshake timeouts) while small
 # pings pass.
 #
-#   MACHINE_MTU (default 1500), GATEWAY, SSH_OPTS, NODE_DOMAIN
+#   MACHINE_MTU (default 1500), GATEWAY, SSH_PRIVATE_KEY_FILE, NODE_DOMAIN
 
 set -o nounset -o pipefail
 
@@ -16,16 +16,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 mtu="${MACHINE_MTU:-1500}"; size=$((mtu - 28))
-read -r -a sshopts <<< "${SSH_OPTS:-}"
 addrs=(); names=()
 for id in $(host_ids); do
-  h=$(hv "$id" HOSTNAME); a=$(hv "$id" IP); addrs+=("${a:-$h.${NODE_DOMAIN:-}}"); names+=("${h%%.*}")
+  addrs+=("$(host_addr "$id")"); names+=("$(host_short "$id")")
 done
 rc=0
 for i in "${!addrs[@]}"; do
   targets="${GATEWAY:-}"
   for j in "${!addrs[@]}"; do [ "$i" = "$j" ] || targets="$targets ${addrs[$j]}"; done
-  out=$(timeout 90 ssh "${sshopts[@]}" "core@${addrs[$i]}" "for t in $targets; do ping -c 3 -i 0.3 -W 1 -q -M do -s $size \$t >/dev/null 2>&1 && echo \"ok \$t\" || echo \"FAIL \$t\"; done" 2>/dev/null) ||
+  out=$(node_ssh "${addrs[$i]}" "for t in $targets; do ping -c 3 -i 0.3 -W 1 -q -M do -s $size \$t >/dev/null 2>&1 && echo \"ok \$t\" || echo \"FAIL \$t\"; done" 2>/dev/null) ||
     { echo "❗${names[$i]}: cannot ssh to ${addrs[$i]}"; rc=1; continue; }
   if echo "$out" | grep -q '^FAIL'; then
     rc=1; echo "❗${names[$i]}: $size-byte packets (MTU $mtu) do NOT pass to:$(echo "$out" | awk '$1=="FAIL"{printf " %s", $2}')"

@@ -93,7 +93,7 @@ PXE a web server holding the rootfs (`BOOT_ARTIFACTS_BASE_URL`).
 - **oc-mirror's cache is large and lives in your home directory by default.** Use `--cache-dir` on
   a filesystem with room if the default fills up; the workspace (`MIRROR_WORKSPACE`, default
   `tmp/mirror`) holds the metadata you need to keep for incremental runs and for
-  `cluster-resources`, so do not `make clean` it away casually.
+  `cluster-resources`. `make clean` leaves it alone (it removes `tmp/<cluster>` only); do not delete it by hand casually.
 - **Additional images** (must-gather, support tools, guest OS images for virtualization, UBI) are
   not operators and are not mirrored unless listed under `additionalImages`.
 - **Cluster updates** in a disconnected environment need the OpenShift Update Service or manual

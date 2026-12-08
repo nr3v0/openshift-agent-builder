@@ -97,8 +97,12 @@ boot. OpenShift 5.0 writes the file and reports the pool Updated *without* reboo
 `make slb-pivot` follows the MachineConfig with `scripts/slb-rollout.sh`: one node at a time it
 waits for a settled cluster, drains, reboots, checks that `br-phy` exists with both members
 physical, and uncordons. A node that already runs `br-phy` is skipped, so the target is safe to
-re-run and `make slb-rollout CONFIRM=yes` resumes after an interruption. If a node does not come
-back right it is left cordoned and the script stops; the other nodes are untouched.
+re-run and `make slb-rollout CONFIRM=yes` resumes after an interruption: a node that was left
+cordoned between its reboot and the uncordon is checked and uncordoned (so is a node on `br-phy`
+that you cordoned yourself: uncordon is the script's last step for every node). If a node does not
+come back right it is left cordoned and the script stops; the other nodes are untouched. A drain
+that does not finish (a PodDisruptionBudget that cannot be met, usually) also stops the run,
+before the reboot; `SLB_DRAIN_FORCE=yes` reboots the node regardless.
 
 ### Requirements and caveats
 

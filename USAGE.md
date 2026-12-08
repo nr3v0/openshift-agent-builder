@@ -12,12 +12,23 @@ For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behin
   committed) and `secrets.env` (BMC credentials, gitignored). Every variable is documented in
   [cluster.env.example](cluster.env.example).
 - **Env file rules:** no quotes, no trailing blanks, comments on their own line. `make validate`
-  rejects a line that breaks them.
+  rejects a line that breaks them, and a host name, address or MAC that is not shaped like one.
+- **The env file is code.** Make includes it, so `$(shell ...)` in it runs on every target. Read
+  one you were given before using it.
+- **Tool defaults** (`STORAGE`, `DAY2`, `BMC_CERT_VERIFICATION`, ...) are in `defaults.mk`, read by
+  the Makefile and by the scripts alike.
 - **Hosts** are blocks `BM01_*` to `BM32_*`. Wherever a target takes `NODE=`, it accepts the
   hostname (`BMnn_HOSTNAME`) or the block name (`BM01`).
-- **`CONFIRM=yes`** is required by anything that powers a machine, wipes a disk or changes node
-  networking. Without it the target stops and says what it would have done.
+- **`CONFIRM=yes`** is required by anything that powers a machine off or restarts it, changes
+  what it boots from or its virtual CD, wipes a disk, or changes node networking. Without it the
+  target stops and says what it would have done. Not guarded: `bmc-on` (powering on), and the
+  day-2 targets that only add to a cluster.
+- **BMC certificates** are verified unless `BMC_CERT_VERIFICATION=Disabled`; give a private CA in
+  `BMC_CA_FILE`. Every virtual-media target needs `BMnn_VMEDIA` (`make discover` prints it).
 - **Nothing is cached.** Configs are re-rendered and the ISO rebuilt on every run.
+- **ssh host keys** of the nodes are checked once the install is complete, against
+  `ocp/known_hosts` (a key is recorded at the first connection). Before that, and for the
+  discovery live ISO, they are not: those systems get a new key at every boot.
 - **`KUBECONFIG`** is pinned to `ocp/auth/kubeconfig`; the one in your shell is ignored.
 
 ### Command-line variables
@@ -26,12 +37,15 @@ For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behin
 |---|---|---|
 | `ENVFILE=<file>` | all | env file to use instead of `cluster.env` |
 | `SECRETS_FILE=<file>` | all | secrets file to use instead of `secrets.env` |
-| `NODE=<hostname\|BMnn>` | `ssh`, `bmc-*`, `discover*`, `fencing-test` | the host to act on |
+| `NODE=<hostname\|BMnn>` | `ssh`, `bmc-*`, `discover*`, `fencing-test`, `storage-wipe*` | the host to act on; must be a host of the env file |
 | `CONFIRM=yes` | destructive and power targets | go ahead |
+| `FORCE=yes` | `storage-wipe` | also wipe disks that are in use by the kernel or carry LVM, Ceph, MD RAID or DRBD signatures |
+| `KEEP_ISO=yes` | `wait` | do not remove the published ISO after install-complete |
 | `EXAMPLE=<name>` | `init` | `sno`, `tnf`, `tna`, `compact`, `ha-workers` |
 | `CLIENTS="..."` | `clients` | what to download, e.g. `"ocp butane yq oc-mirror"` |
 | `BMC=<address>` | `discover` | a BMC that is not in the env file yet |
-| `ID= NAME= ROLE= NIC1= NIC2= DISK= DATA= LIST=yes PROTOCOL=` | `discover`, `discover-live*` | answers given up front instead of prompts |
+| `NIC1= NIC2= DISK= DATA= LIST=yes` | `discover`, `discover-live`, `discover-live-gather` | answers given up front instead of prompts |
+| `ID= NAME= ROLE= PROTOCOL=` | `discover` | identity for a BMC that has no host block yet; `auto`, `redfish` or `ipmi` |
 | `KEEP=yes` | `discover-live` | leave the node running the live ISO |
 | `LIVE_LAYOUT= LIVE_IP= LIVE_SSH_HOST= LIVE_SSH_PORT= LIVE_TIMEOUT=` | `discover-live*` | discovery-only network overrides |
 | `LLDP_WAIT= PROBE_VLANS= LACP_PROBE=no` | `discover-live-gather` | how long to listen, VLANs to ask for, skip the LACP probe |
@@ -108,7 +122,8 @@ mode 700 and gitignored.
 | Target | Does | Needs |
 |---|---|---|
 | `make agent-image` | moves the old `ocp/` to `ocp-<timestamp>/`, stages fresh configs and the `DAY0_MANIFESTS`, builds `ocp/agent.<arch>.iso` | |
-| `make publish-iso` | copies the ISO to `ISO_PUBLISH_DIR` as `ISO_NAME` and checks that `ISO_URL` serves it | `ISO_PUBLISH_DIR`, optionally `ISO_URL` |
+| `make publish-iso` | copies the ISO to `ISO_PUBLISH_DIR` as `ISO_NAME` and checks that `ISO_URL` serves it. The ISO holds the pull secret: serve it only where the BMCs can reach it | `ISO_PUBLISH_DIR`, optionally `ISO_URL` |
+| `make unpublish-iso` | removes the published ISO (and published PXE files) again | |
 | `make agent-pxe` | builds kernel, initrd and rootfs instead of an ISO; copies them to `PXE_PUBLISH_DIR` | `BOOT_ARTIFACTS_BASE_URL` |
 | `make iso-password` | a copy of the ISO with a console password for `core`, to debug a boot that never reaches the network | `podman` or `coreos-installer` |
 | `make prepare` | the first half of `agent-image`: preflight, render, move the old `ocp/` aside, stage configs and day-0 manifests, without building. For inspecting `ocp/` before the installer consumes it | |
@@ -126,12 +141,13 @@ make wait                                    # bootstrap-complete, then install-
 
 | Target | Does |
 |---|---|
-| `make wait` | waits for both milestones and prints the console URL and where the password is |
+| `make wait` | waits for both milestones and prints the console URL and where the password is; then removes the published ISO (`KEEP_ISO=yes` keeps it) |
 | `make agent-logs` | follows the installer services on the rendezvous host over ssh; works before an API exists |
 | `make ssh NODE=x` | ssh to the node as `core` |
+| `make ssh-pin` | start checking the nodes' ssh host keys (`make wait` does this after install-complete): each node's key is recorded in `ocp/known_hosts` at its first connection and a different key later is refused. `NODE=x` forgets that node's key, for a node that was reinstalled or replaced |
 | `make status` | cluster version, nodes, machine config pools, unhealthy cluster operators |
-| `make csr` | approves pending CSRs, twice (serving CSRs appear after client CSRs) |
-| `make bmc-media-eject NODE=x` | eject the virtual CD once the node has installed to disk |
+| `make csr` | approves the pending kubelet CSRs of this cluster's hosts, twice (serving CSRs appear after client CSRs); any other pending request is listed and left alone |
+| `make bmc-media-eject NODE=x CONFIRM=yes` | eject the virtual CD once the node has installed to disk |
 
 When `make wait` finishes, copy `ocp/auth/` somewhere safe. It is the only copy of the
 kubeconfig and the kubeadmin password.
@@ -143,7 +159,8 @@ For hosts with `BMnn_BMC_ADDRESS`; credentials from `secrets.env`.
 | Read-only | |
 |---|---|
 | `make bmc-status` | power state of every node; proves address and credentials |
-| `make inventory` / `cpus` / `memory` | model, serial, health, NICs, drives / sockets / DIMMs of every node |
+| `make inventory` | per node: model, serial, BIOS, health, CPU and memory totals, NICs, drives and volumes (the same collector as `make discover LIST=yes`) |
+| `make cpus` / `memory` | sockets / DIMMs of every node |
 | `make bmc-media-status` | what is in each virtual CD |
 
 | Acts on `NODE=x` | |
@@ -151,8 +168,8 @@ For hosts with `BMnn_BMC_ADDRESS`; credentials from `secrets.env`.
 | `make bmc-on` | power on |
 | `make bmc-off CONFIRM=yes` | force power off |
 | `make bmc-restart CONFIRM=yes` | force restart |
-| `make bmc-boot-cd` | one-time boot from virtual CD at the next start |
-| `make bmc-media-insert` / `bmc-media-eject` | insert `ISO_URL` / eject |
+| `make bmc-boot-cd CONFIRM=yes` | one-time boot from virtual CD at the next start |
+| `make bmc-media-insert CONFIRM=yes` / `bmc-media-eject CONFIRM=yes` | insert `ISO_URL` / eject |
 | `make bmc-boot-iso CONFIRM=yes` | insert, one-time CD boot, power on or restart |
 
 ## 7. Two-node with fencing (`TOPOLOGY=tnf`)
@@ -173,8 +190,9 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 | `make nmstate` | NMState operator and instance | |
 | `make storage` | the backend named by `STORAGE`: `lvms`, `odf`, `odf-tnf`, `nfs-csi`, or `none` | `BMnn_DATA_DEVICES` as `/dev/disk/by-id/...`; for `nfs-csi` instead `NFS_SERVER` and `NFS_SHARE` |
 | `make storage-status` | health of that backend | |
-| `make storage-wipe CONFIRM=yes` | wipes every `BMnn_DATA_DEVICES` disk on its node | disks you mean to lose |
-| `make registry` | image registry on a PVC, or in an S3 bucket with `REGISTRY_STORAGE=s3` | PVC: a StorageClass (`REGISTRY_STORAGE_CLASS`, default the cluster's default). S3: `S3_ENDPOINT`, `S3_BUCKET_NAME`, optional `S3_REGION`, `S3_CA_FILE`, `REGISTRY_REPLICAS`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `secrets.env` |
+| `make storage-wipe-check` | shows every `BMnn_DATA_DEVICES` disk (model, serial, size, what is on it) and whether `storage-wipe` would take it; `NODE=x` for one node. Changes nothing | |
+| `make storage-wipe CONFIRM=yes` | wipes the `BMnn_DATA_DEVICES` disks, all nodes or `NODE=x`. Refuses mounted disks always, and disks in use or with LVM, Ceph, MD RAID or DRBD signatures unless `FORCE=yes` | disks you mean to lose |
+| `make registry` | image registry on a PVC, or in an S3 bucket with `REGISTRY_STORAGE=s3` | PVC: a StorageClass (`REGISTRY_STORAGE_CLASS`; default CephFS when present, else the cluster's default), `REGISTRY_ACCESS_MODE`, `REGISTRY_SIZE`. S3: `S3_ENDPOINT`, `S3_BUCKET_NAME`, optional `S3_REGION`, `S3_CA_FILE`, `REGISTRY_REPLICAS`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `secrets.env` |
 | `make smoke-test` | proves storage and registry by using them: a PVC on the default StorageClass that a pod writes to, an image built and pushed, then pulled and run on every other node; one throwaway namespace, removed afterwards | `SMOKE_IMAGE` (default `registry.access.redhat.com/ubi9/ubi-minimal`), `SMOKE_TIMEOUT` (300), `SMOKE_KEEP=1` |
 | `make virt` | OpenShift Virtualization | |
 | `make auth-htpasswd` | htpasswd identity provider | `HTPASSWD_FILE` |
@@ -187,8 +205,8 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 |---|---|
 | `make slb-machineconfig` | renders the MachineConfigs into `tmp/<cluster>/slb/` for review |
 | `make slb-pivot CONFIRM=yes` | applies them, waits for the pools, then drains, reboots and verifies one node at a time (`scripts/slb-rollout.sh`). The switch ports must not be in a LAG |
-| `make slb-rollout CONFIRM=yes` | only the per-node reboot step, for nodes that are not on balance-slb yet; resumes an interrupted pivot |
-| `make slb-check` | verifies on every node that both bond members are real NICs and `br-ex` has the node address |
+| `make slb-rollout CONFIRM=yes` | only the per-node reboot step, for nodes that are not on balance-slb yet; resumes an interrupted pivot (a node left cordoned is checked and uncordoned). A drain that does not finish stops the run before the reboot; `SLB_DRAIN_FORCE=yes` reboots anyway |
+| `make slb-check` | verifies on every node that both bond members are real NICs, that they and `br-ex` carry `MACHINE_MTU`, and that `br-ex` has the node address |
 
 `NIC_UNUSED` (space-separated interface names, or `BMnn_NIC_UNUSED` for one host) gives spare NICs a profile with no addressing, so NetworkManager does not take a DHCP lease on them when they get link.
 
@@ -209,7 +227,7 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 |---|---|
 | `make update-pull-secret` | replaces the cluster's global pull secret with `PULL_SECRET_FILE`; the old one is saved in `tmp/` |
 | `make generate-password` | prints a SHA-512 password hash (prompts) |
-| `make clean` | removes `tmp/<cluster>`. `ocp/` is kept |
+| `make clean` | removes `tmp/<cluster>` only. `ocp/`, `tmp/mirror` and `tmp/rhcos` are kept. Refuses without a `CLUSTER_NAME` or when `TMP_DIR` is outside `tmp/` |
 
 ## Recipes
 

@@ -40,7 +40,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 
-target="" bmc="" id="" hostname="" role="" nic1="" nic2="" disk="" data="" protocol=auto list=""
+target="" bmc="" id="" hostname="" role="" nic1="" nic2="" disk="" data="" protocol=auto list="" extra=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --bmc) bmc="${2:?--bmc needs an address}"; shift 2 ;;
@@ -71,17 +71,11 @@ fi
 [ -n "$bmc" ] || bmc=$(ask "BMC address (host, IP or URL)")
 [ -n "$bmc" ] || die "discover: no BMC address"
 
-# split the address: scheme decides the protocol, the rest is host[:port] and an optional path
-scheme=https
-case "$bmc" in
-  ipmi://*) protocol=ipmi; rest="${bmc#ipmi://}" ;;
-  *+http://*|http://*) scheme=http; rest="${bmc#*://}" ;;
-  *://*) rest="${bmc#*://}" ;;
-  *) rest="$bmc" ;;
-esac
-bmc_host="${rest%%/*}"
-bmc_path=""; case "$rest" in */*) bmc_path="/${rest#*/}" ;; esac
-base="$scheme://$bmc_host"
+# the scheme decides the protocol; the rest is host[:port] and an optional path
+bmc_split "$bmc"
+[ "$BMC_PROTO" != ipmi ] || protocol=ipmi
+bmc_host="$BMC_HOSTPORT"; bmc_path="$BMC_PATH"; base="$BMC_BASE"; scheme="${BMC_BASE%%://*}"
+bmc_tls
 
 #---- credentials ---------------------------------------------------------------------------------
 load_secrets
@@ -97,10 +91,8 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # nics.tsv:  id  mac  link  speed  description
 # disks.tsv: kind  id  model  serial  wwn  size_gb  media  bus  note      ("-" = unknown)
 
-rf_raw() { # body, then the HTTP code on a last line
-  curl_user | \
-    curl -sSk -K - --max-time "${RF_TIMEOUT:-60}" -H 'Accept: application/json' -w '\n%{http_code}' "$base$1" 2>"$work/curl.err" || true
-}
+BMC_CURL_ERR="$work/curl.err"
+rf_raw() { BMC_TIMEOUT="${RF_TIMEOUT:-60}" bmc_curl GET "$base$1"; }   # body, then the HTTP code on a last line
 get() { # get <path> - the JSON body, or fail quietly (optional resources)
   local r code; r=$(rf_raw "$1"); code=$(tail -n1 <<<"$r")
   case "$code" in 2??) sed '$d' <<<"$r" ;; *) return 1 ;; esac
@@ -110,7 +102,7 @@ must() { # must <path> - the JSON body, or stop with the reason
   case "$code" in
     2??) sed '$d' <<<"$r" ;;
     401|403) die "discover: $bmc_host refused the credentials (HTTP $code)" ;;
-    ""|000) die "discover: no answer from $base$1: $(cat "$work/curl.err")" ;;
+    ""|000) die "discover: no answer from $base$1: $(bmc_why)" ;;
     *) die "discover: HTTP $code from $base$1" ;;
   esac
 }
@@ -149,6 +141,7 @@ redfish_discover() {
   serial=$(jq -r "$JQ_LIB"'if (.Oem.Dell // null) != null and (.SKU | clean) != "-" then (.SKU | clean) else (.SerialNumber | clean) end' <<<"$sysj")
   bmc_hostname=$(jq -r '.HostName // ""' <<<"$sysj")
   power=$(jq -r '.PowerState // "unknown"' <<<"$sysj")
+  extra=$(jq -r '"bios=\(.BiosVersion // "-")  health=\(.Status.HealthRollup // .Status.Health // "-")  cpu=\(.ProcessorSummary.Count // "-") x \(.ProcessorSummary.Model // "-" | gsub("^ +| +$"; ""))  memory=\(.MemorySummary.TotalSystemMemoryGiB // "-") GiB"' <<<"$sysj")
 
   # virtual CD: the first VirtualMedia member of a manager that can hold a CD or DVD image
   vmedia=""
@@ -234,7 +227,9 @@ ipmi_discover() {
 
 #---- ask the BMC ---------------------------------------------------------------------------------
 if [ "$protocol" = auto ]; then
-  if curl -sk --max-time 15 -o /dev/null "$base/redfish/v1/"; then protocol=redfish
+  prc=0; curl -sS "${BMC_TLS[@]}" --max-time 15 -o /dev/null "$base/redfish/v1/" 2>"$work/curl.err" || prc=$?
+  case "$prc" in 35|51|58|60|77) die "discover: $base: $(bmc_why)" ;; esac
+  if [ "$prc" = 0 ]; then protocol=redfish
   elif command -v ipmitool >/dev/null; then protocol=ipmi; say "ℹ no Redfish service at $base - trying IPMI"
   else die "discover: no Redfish service at $base, and ipmitool is not installed"; fi
 fi

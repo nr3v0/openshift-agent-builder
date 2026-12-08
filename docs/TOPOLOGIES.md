@@ -35,7 +35,8 @@ Required beyond the common settings:
 - `BMC_USER` and `BMC_PASS` in `secrets.env`. They are written into the install config
   (`controlPlane.fencing.credentials`) and from there into the cluster. Use a BMC account with
   power-control rights, and expect to rotate it like any other credential the cluster holds.
-- `BMC_CERT_VERIFICATION=Disabled` unless the BMCs carry certificates the nodes trust.
+- `BMC_CERT_VERIFICATION=Disabled` unless the BMCs carry certificates the nodes trust. The same
+  setting decides whether the workstation's `make bmc-*` and `make discover` verify them.
 - **Each node must reach the other node's BMC** over the network. Verify from a node, not from the
   workstation.
 

@@ -53,8 +53,7 @@ if [ -n "${DNS_API_IP:-}" ] && [ -n "${VIP_API:-}" ] && [ "$DNS_API_IP" != "$VIP
 chk "test.apps.$d" "$apps"
 soft=1
 for id in $(host_ids); do
-  h=$(hv "$id" HOSTNAME); ip=$(hv "$id" IP); fq="${h%%.*}.$nd"
-  [[ "$h" == *.* ]] && fq="$h"
+  ip=$(hv "$id" IP); fq=$(NODE_DOMAIN="$nd" host_fqdn "$id")
   chk "$fq" "$ip"
   [ -n "$ip" ] || continue
   r=$(q -x "$ip")

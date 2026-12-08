@@ -49,7 +49,8 @@ wrong order. This document walks the flow and gives the reason for each position
 
 9. **Publish, verify the URL, then tell the BMC.** `make publish-iso` copies to a temporary name
    and renames, then compares the size the URL serves with the file. A BMC handed a half-copied or
-   cached file boots it without complaint.
+   cached file boots it without complaint. The ISO holds the pull secret, so it is published late
+   and `make wait` removes it again after install-complete.
 
 10. **Eject before insert.** A BMC that already has an image attached refuses the new one, often
     without an error. The host then boots the *old* ISO, with the old configuration, and installs
@@ -70,7 +71,8 @@ wrong order. This document walks the flow and gives the reason for each position
 
 14. **CSRs only if nodes stay `NotReady`.** They are approved automatically during a normal
     install. `make csr` approves twice with a pause, because a node's serving certificate request
-    appears only after its client request has been approved.
+    appears only after its client request has been approved. It approves requests for the hosts
+    of the env file only and lists any other.
 
 15. **Eject the virtual media once nodes run from disk**, so a later reboot with a confused boot
     order cannot reinstall.

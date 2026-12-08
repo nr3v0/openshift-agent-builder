@@ -23,7 +23,7 @@ out="${1:?usage: gen-slb-machineconfig.sh <output dir>}"
 mkdir -p "$out"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export NAMESERVERS="${NAMESERVERS:?NAMESERVERS is not set}" SEARCH_DOMAINS="${SEARCH_DOMAINS:-}"
-list='split(" ") | map(select(. != ""))'
+list="$YQ_LIST"
 
 n=0
 for id in $(host_ids); do
@@ -41,7 +41,7 @@ for id in $(host_ids); do
   # features off itself and reports them as unchangeable; nmstate then fails verification ("desire 'false',
   # current 'null'"), rolls the whole pivot back and the node boots without br-ex (docs/TROUBLESHOOTING.md).
   if [ -n "${NIC_TSO_SG_OFF:-}" ] && [ "${MACHINE_MTU:-1500}" -le 1500 ]; then
-    N="$NIC_TSO_SG_OFF" yq -i "(.interfaces[] | select(.type == \"ethernet\" and ([.name] - (strenv(N) | $list) | length == 0)) | .ethtool.feature) = {\"tx-tcp-segmentation\": false, \"tx-tcp6-segmentation\": false, \"tx-scatter-gather\": false}" "$f"
+    tso_sg_off "$f" '.interfaces'
   fi
   if [ -n "${SLB_LOCALNET:-}" ]; then
     L="$SLB_LOCALNET" yq -i '.ovn."bridge-mappings" = [{"localnet": strenv(L), "bridge": "br-phy", "state": "present"}]' "$f"
@@ -75,5 +75,5 @@ MC
     P="/etc/nmstate/openshift/$(basename "$f")" S="data:text/plain;charset=utf-8;base64,$(base64 -w0 "$f")" \
       yq -i '.spec.config.storage.files += [{"path": strenv(P), "mode": 420, "overwrite": true, "contents": {"source": strenv(S)}}]' "$mc"
   done
-  echo "✓ $(basename "$mc") ($(ls "$dir" | xargs))"
+  echo "✓ $(basename "$mc") ($(cd "$dir" && echo *.yml))"
 done

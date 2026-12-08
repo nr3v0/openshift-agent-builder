@@ -67,7 +67,8 @@ get_yq() {
   fetch "${YQ_URL:-https://github.com/mikefarah/yq/releases/latest/download/yq_linux_$marchs}" "$bin/yq"; chmod +x "$bin/yq"
 }
 
-for c in ${*:-ocp butane yq}; do
+[ $# -gt 0 ] || set -- ocp butane yq
+for c in "$@"; do
   case "$c" in
     ocp) get_ocp ;; butane) get_butane ;; yq) get_yq ;; oc-mirror) get_oc_mirror ;;
     *) echo "get-clients: unknown client '$c' (ocp butane yq oc-mirror)" >&2; exit 1 ;;

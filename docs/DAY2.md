@@ -51,9 +51,13 @@ in your GitOps repository.
 Selected by `STORAGE`, on the disks listed in `BMnn_DATA_DEVICES` (`/dev/disk/by-id/...`, several
 per node separated by spaces).
 
-**Disks must be empty.** If they were used before: `make storage-wipe CONFIRM=yes` (through
-`oc debug`, on every listed device: signatures plus the first and last 32 MiB). It refuses once a
-StorageCluster or LVMCluster exists.
+**Disks must be empty.** If they were used before, look first: `make storage-wipe-check` shows
+each listed device with its model, serial, size and what is on it. Then
+`make storage-wipe CONFIRM=yes` (through `oc debug`: signatures plus the first and last 32 MiB),
+for all nodes or `NODE=<name>`. It refuses once a StorageCluster or LVMCluster exists, always
+refuses a mounted disk, and refuses a disk the kernel is using or that carries an LVM, Ceph,
+MD RAID or DRBD signature unless you add `FORCE=yes`. Such a disk may be the leftover you want
+gone or a disk something else still owns; the check output is how you tell.
 
 ### `lvms`
 
@@ -114,7 +118,9 @@ For two-node with fencing. Steps, in the order the script takes them:
 1. ODF operator (channel pinned with `ODF_CHANNEL`).
 2. StorageClass `localblock` and one static PV per data device. No Local Storage operator.
 3. DRBD for the floating Ceph monitor: the script extracts `drbd-setup` from a ConfigMap the
-   operator ships and runs it against `ODF_MON_DEVICE`, a partition of equal size on both nodes
+   operator ships, prints its path and checksum, and stops: it is a program from the cluster that
+   would run on your workstation. Read it, then re-run `make storage CONFIRM=yes` (or put the
+   checksum in `DRBD_SETUP_SHA256` to accept exactly that script from then on). It runs against `ODF_MON_DEVICE`, a partition of equal size on both nodes
    (create it at install time with the `spare-partition` day-0 manifest). The setup installs the
    Kernel Module Management operator, builds the DRBD module in-cluster, and waits for the initial
    synchronisation. **This can take longer than the script's patience on large partitions**; if it

@@ -8,14 +8,13 @@
 # transmitter hangs and is being reset (docs/NETWORK-LAYOUTS.md, NIC offload quirks).
 # Works on the agent live ISO and on installed nodes.
 #
-#   SSH_OPTS, NODE_DOMAIN
+#   SSH_PRIVATE_KEY_FILE, NODE_DOMAIN
 
 set -o nounset -o pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
-read -r -a sshopts <<< "${SSH_OPTS:-}"
 
 # Runs on the node; one line per NIC: name driver speed mtu tso sg errors drops watchdogs
 remote=$(cat <<'REMOTE'
@@ -39,8 +38,8 @@ fmt='%-12s %-14s %-10s %7s %6s %-4s %-4s %7s %7s %9s\n'
 # shellcheck disable=SC2059
 printf "$fmt" NODE NIC DRIVER SPEED MTU TSO SG ERRORS DROPS WATCHDOGS
 for id in $(host_ids); do
-  h=$(hv "$id" HOSTNAME); a=$(hv "$id" IP); a=${a:-$h.${NODE_DOMAIN:-}}
-  out=$(timeout 60 ssh "${sshopts[@]}" "core@$a" "$remote" 2>/dev/null) || { echo "❗${h%%.*}: cannot ssh to $a"; rc=1; continue; }
+  h=$(host_short "$id"); a=$(host_addr "$id")
+  out=$(node_ssh "$a" "$remote" 2>/dev/null) || { echo "❗${h%%.*}: cannot ssh to $a"; rc=1; continue; }
   while read -r n drv speed mtu tso sg err drop wd; do
     [ -n "$n" ] || continue
     # shellcheck disable=SC2059

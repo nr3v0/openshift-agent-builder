@@ -15,7 +15,8 @@
 #
 # The declared TOPOLOGY is checked against the roles in the BMnn blocks: stating the intent and
 # deriving it are two views of the same fact, and a mismatch is a mistake worth stopping for.
-# PLATFORM=none overrides baremetal for tna/compact/ha (you then bring your own load balancer).
+# PLATFORM=none overrides baremetal for tna/compact/ha (you then bring your own load balancer);
+# it is rejected for tnf.
 #
 # Secrets are read here from files and set with yq strenv(), after templating. They never pass
 # through envsubst, need no YAML quoting, and never appear on a command line.
@@ -43,6 +44,9 @@ platform="${PLATFORM:-}"
 if [ "$TOPOLOGY" = sno ]; then
   [ -z "$platform" ] || [ "$platform" = none ] || die "single-node OpenShift installs with platform none; remove PLATFORM=$platform"
   platform=none
+fi
+if [ "$TOPOLOGY" = tnf ] && [ "$platform" = none ]; then
+  die "two-node with fencing needs platform baremetal (fencing is part of it); remove PLATFORM=none"
 fi
 platform="${platform:-baremetal}"
 
@@ -101,8 +105,14 @@ PS="$(jq -c . "$PULL_SECRET_FILE")" || die "$PULL_SECRET_FILE is not valid JSON"
 PS="$PS" SK="$(cat "$SSH_PUB_KEY_FILE")" yq -i '.pullSecret = strenv(PS) | .sshKey = strenv(SK)' "$out"
 
 # Escape hatch for anything this script does not model (proxy, capabilities, fips, ...).
-patch="${INSTALL_CONFIG_PATCH:-custom/install-config-patch.yaml}"
-if [ -r "$patch" ]; then
+# The default file is optional; a file you named must exist, or the patch would go missing silently.
+patch="${INSTALL_CONFIG_PATCH:-}"
+if [ -n "$patch" ]; then
+  [ -r "$patch" ] || die "INSTALL_CONFIG_PATCH=$patch is not readable (a relative path is taken from $(pwd))"
+elif [ -r custom/install-config-patch.yaml ]; then
+  patch=custom/install-config-patch.yaml
+fi
+if [ -n "$patch" ]; then
   P="$patch" yq -i '. *= load(strenv(P))' "$out"
   echo "✓ merged $patch" >&2
 fi

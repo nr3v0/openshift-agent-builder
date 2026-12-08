@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# day2-storage.sh install | wipe | status
+# day2-storage.sh install | wipe-check [node] | wipe [node] | status
 #
 # Storage for the cluster, on the disks named in BMnn_DATA_DEVICES, as chosen by STORAGE:
 #
@@ -24,8 +24,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 P="${POSTINSTALL_DIR:-$here/../postinstall}/20-storage"
 NS=openshift-storage
-STORAGE="${STORAGE:-none}"
-action="${1:?usage: day2-storage.sh install|wipe|status}"
+action="${1:?usage: day2-storage.sh install|wipe-check [node]|wipe [node]|status}"
 
 # "host device" per line, for every BMnn_DATA_DEVICES entry
 devices() {
@@ -39,22 +38,6 @@ devices() {
 }
 need_devices() { [ -n "$(devices)" ] || die "STORAGE=$STORAGE needs BMnn_DATA_DEVICES in the env file"; }
 
-wait_for() { # wait_for <seconds> <description> <command...>
-  local limit="$1" what="$2" t=0; shift 2
-  echo "waiting for $what"
-  until "$@" >/dev/null 2>&1; do
-    t=$((t + 10)); [ "$t" -le "$limit" ] || die "timeout after ${limit}s waiting for $what"
-    sleep 10
-  done
-}
-crd_ready() { oc wait --for condition=established --timeout=5s "crd/$1"; }
-apply_retry() { # the operator's webhook lags its CRD
-  local t=0
-  until oc apply -f "$1"; do
-    t=$((t + 15)); [ "$t" -le 600 ] || die "giving up applying $1"
-    echo "retrying in 15s"; sleep 15
-  done
-}
 csv_succeeded() { [ "$(oc get csv -n "$1" -o json | jq -r --arg p "$2" '[.items[] | select(.metadata.name | startswith($p)) | .status.phase][0] // ""')" = Succeeded ]; }
 make_default() { oc annotate sc "$1" --overwrite storageclass.kubernetes.io/is-default-class=true; }
 label_storage_nodes() {
@@ -73,20 +56,20 @@ odf_operator() {
     oc apply -f "$P/odf-operator/operatorgroup.yaml"
   fi
   if [ -n "${ODF_CHANNEL:-}" ]; then
-    oc patch subscription odf-operator -n $NS --type merge -p "{\"spec\":{\"channel\":\"$ODF_CHANNEL\"}}"
+    oc patch subscription odf-operator -n $NS --type merge -p "$(jq -cn --arg c "$ODF_CHANNEL" '{spec:{channel:$c}}')"
   fi
-  wait_for 900 "CRD storageclusters.ocs.openshift.io" crd_ready storageclusters.ocs.openshift.io
+  wait_crd storageclusters.ocs.openshift.io
   wait_for 1200 "the odf-operator CSV to succeed" csv_succeeded $NS odf-operator.
   local plugins
   plugins=$(oc get console.operator cluster -o json | jq -c '(.spec.plugins // []) + ["odf-console"] | unique')
-  oc patch console.operator cluster --type merge -p "{\"spec\":{\"plugins\":$plugins}}"
+  oc patch console.operator cluster --type merge -p "$(jq -cn --argjson p "$plugins" '{spec:{plugins:$p}}')"
 }
 
 storagecluster() { # storagecluster <template> <device sets>
   : "${ODF_OSD_SIZE:?ODF_OSD_SIZE is not set}"
   label_storage_nodes   # ODF schedules only on labelled nodes; the console wizard adds this, YAML does not
   ODF_DEVICE_SETS="$2" "$here/render.sh" "$1" > "$TMP_DIR/storagecluster.yaml"
-  apply_retry "$TMP_DIR/storagecluster.yaml"
+  apply_retry -f "$TMP_DIR/storagecluster.yaml"
   echo "waiting for the StorageCluster to become Ready (this takes a while)"
   oc wait storagecluster --all -n $NS --for=jsonpath='{.status.phase}'=Ready --timeout=3600s
   wait_for 900 "StorageClass ocs-storagecluster-ceph-rbd" oc get sc ocs-storagecluster-ceph-rbd
@@ -98,13 +81,13 @@ install_lvms() {
   need_devices
   local n key paths
   oc apply -k "$P/lvms/operator"
-  wait_for 900 "CRD lvmclusters.lvm.topolvm.io" crd_ready lvmclusters.lvm.topolvm.io
+  wait_crd lvmclusters.lvm.topolvm.io
   n=$(devices | awk '{print $1}' | sort -u | wc -l)
   if [ "$n" -gt 1 ]; then key=optionalPaths; else key=paths; fi
   paths=$(devices | awk '{print $2}' | sort -u | jq -Rnc '[inputs]')
   LVMS_OVERPROVISION_RATIO="${LVMS_OVERPROVISION_RATIO:-10}" "$here/render.sh" "$P/lvms/lvmcluster.yaml.tpl" \
     | K="$key" V="$paths" yq '.spec.storage.deviceClasses[0].deviceSelector[strenv(K)] = (strenv(V) | from_json)' > "$TMP_DIR/lvmcluster.yaml"
-  apply_retry "$TMP_DIR/lvmcluster.yaml"
+  apply_retry -f "$TMP_DIR/lvmcluster.yaml"
   oc wait lvmcluster/lvmcluster -n openshift-lvm-storage --for=jsonpath='{.status.state}'=Ready --timeout=900s
   wait_for 300 "StorageClass lvms-vg1" oc get sc lvms-vg1
   make_default lvms-vg1
@@ -118,12 +101,13 @@ install_odf() {
   [ $((total % 3)) -eq 0 ] || die "STORAGE=odf uses replica 3: the number of data devices ($total) must be a multiple of 3"
   [ "$(devices | awk '{print $1}' | sort -u | wc -l)" -ge 3 ] || die "STORAGE=odf needs data devices on at least 3 nodes"
   oc apply -k "$P/odf/local-storage-operator"
-  wait_for 900 "CRD localvolumes.local.storage.openshift.io" crd_ready localvolumes.local.storage.openshift.io
+  wait_crd localvolumes.local.storage.openshift.io
   label_storage_nodes
   paths=$(devices | awk '{print $2}' | sort -u | jq -Rnc '[inputs]')
   V="$paths" yq '.spec.storageClassDevices[0].devicePaths = (strenv(V) | from_json)' "$P/odf/localvolume.yaml.tpl" > "$TMP_DIR/localvolume.yaml"
-  apply_retry "$TMP_DIR/localvolume.yaml"
-  echo "waiting for $total localblock PVs"; t=0
+  apply_retry -f "$TMP_DIR/localvolume.yaml"
+  local t=0
+  echo "waiting for $total localblock PVs"
   until [ "$(oc get pv -o json | jq '[.items[] | select(.spec.storageClassName == "localblock")] | length')" -ge "$total" ]; do
     t=$((t + 10)); [ "$t" -le 900 ] || die "only $(oc get pv --no-headers 2>/dev/null | grep -c localblock) of $total localblock PVs appeared - are the disks empty? (make storage-wipe)"
     sleep 10
@@ -153,7 +137,18 @@ install_odf_tnf() {
   else
     wait_for 600 "ConfigMap rook-ceph-drbd-setup-script" oc get cm rook-ceph-drbd-setup-script -n $NS
     oc get cm rook-ceph-drbd-setup-script -n $NS -o jsonpath='{.data.script}' | base64 -d > "$TMP_DIR/drbd-setup"
-    chmod +x "$TMP_DIR/drbd-setup"
+    chmod 700 "$TMP_DIR/drbd-setup"
+    # This runs a program that came out of the cluster on this workstation, as you, with the
+    # cluster-admin kubeconfig. It is the operator's own setup script, but it is still code from
+    # somewhere else: it runs only when you say so, or when it is the script you approved before.
+    local sum; sum=$(sha256sum "$TMP_DIR/drbd-setup" | awk '{print $1}')
+    echo "drbd-setup: $TMP_DIR/drbd-setup"
+    echo "            sha256 $sum  (from ConfigMap rook-ceph-drbd-setup-script in $NS)"
+    if [ -n "${DRBD_SETUP_SHA256:-}" ]; then
+      [ "$sum" = "$DRBD_SETUP_SHA256" ] || die "drbd-setup does not match DRBD_SETUP_SHA256 ($DRBD_SETUP_SHA256) - read the script, then update the variable"
+    elif [ "${CONFIRM:-}" != yes ]; then
+      die "read $TMP_DIR/drbd-setup, then re-run with CONFIRM=yes to run it here (or set DRBD_SETUP_SHA256=$sum in the env file to accept exactly this script)"
+    fi
     "$TMP_DIR/drbd-setup" -d "$ODF_MON_DEVICE"
     oc get cm drbd-configure -n $NS >/dev/null || die "drbd-setup finished without creating ConfigMap drbd-configure - see docs/TROUBLESHOOTING.md (DRBD)"
   fi
@@ -192,18 +187,22 @@ install_nfs_csi() {
   echo "✓ StorageClass nfs-csi is the default: $NFS_SERVER:$NFS_SHARE, volumes under $NFS_SUBDIR/<namespace>/<pvc>"
 }
 
-wipe() {
+wipe() { # wipe <check|wipe|force> [node] - every data device, or only those of one node
   need_devices
-  if oc get storagecluster -A --no-headers 2>/dev/null | grep -q . || oc get lvmcluster -A --no-headers 2>/dev/null | grep -q .; then
+  local mode="$1" only="${2:-}" h d n=0 rc=0
+  [ -z "$only" ] || only=$(hv "$(resolve_host "$only")" HOSTNAME)
+  if [ "$mode" != check ] && { oc get storagecluster -A --no-headers 2>/dev/null | grep -q . || oc get lvmcluster -A --no-headers 2>/dev/null | grep -q .; }; then
     die "a StorageCluster or LVMCluster exists - refusing to wipe disks that are in use"
   fi
-  local h d
   # through `oc debug`, so it needs the API but no ssh route to the nodes; fd 3 keeps oc from
   # swallowing the device list on stdin
   while read -r h d <&3; do
-    echo "== $h: $d"
-    oc debug -q "node/$h" -- chroot /host bash -c "$(cat "$here/wipe-disk.sh")" wipe-disk "$d" </dev/null
+    [ -z "$only" ] || [ "$h" = "$only" ] || continue
+    echo "== $h: $d"; n=$((n + 1))
+    oc debug -q "node/$h" -- chroot /host bash -c "$(cat "$here/wipe-disk.sh")" wipe-disk "$d" "$mode" </dev/null || rc=1
   done 3< <(devices)
+  [ "$n" -gt 0 ] || die "no BMnn_DATA_DEVICES for ${only:-any node}"
+  return "$rc"
 }
 
 status() {
@@ -240,7 +239,8 @@ case "$action" in
       lvms) install_lvms ;; odf) install_odf ;; odf-tnf) install_odf_tnf ;; nfs-csi) install_nfs_csi ;;
       none) echo "ℹ STORAGE=none: nothing to install" ;;
     esac ;;
-  wipe) wipe ;;
+  wipe-check) wipe check "${2:-}" ;;
+  wipe) if [ "${FORCE:-}" = yes ]; then wipe force "${2:-}"; else wipe wipe "${2:-}"; fi ;;
   status) status ;;
-  *) die "usage: day2-storage.sh install|wipe|status" ;;
+  *) die "usage: day2-storage.sh install|wipe-check [node]|wipe [node]|status" ;;
 esac

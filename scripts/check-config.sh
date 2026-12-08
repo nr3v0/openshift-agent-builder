@@ -19,9 +19,11 @@ fail() { echo "❗$*" >&2; rc=1; }
 
 for f in "$ic" "$ac"; do
   yq -e . "$f" >/dev/null 2>&1 || { fail "$f is not valid YAML"; continue; }
-  if grep -nE 'CHANGEME|\$\{' "$f" >/dev/null; then
-    fail "$f has placeholders:"; grep -nE 'CHANGEME|\$\{' "$f" | sed 's/^/    /' >&2
-  fi
+  # Secret fields are removed before looking: a password may legitimately contain "${", and a
+  # matching line is printed.
+  ph=$(yq 'del(.pullSecret, .additionalTrustBundle, .controlPlane.fencing.credentials[]?.password, .controlPlane.fencing.credentials[]?.username)' "$f" \
+        | grep -E 'CHANGEME|\$\{' || true)
+  if [ -n "$ph" ]; then fail "$f has placeholders:"; sed 's/^ */    /' <<<"$ph" >&2; fi
 done
 [ "$rc" -eq 0 ] || exit 1
 

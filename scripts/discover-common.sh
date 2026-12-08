@@ -10,11 +10,13 @@
 #   id hostname role nic1 nic2 disk data list                         answers already given, or ""
 #   live=yes          the ids in nics.tsv are kernel interface names; by-id paths were observed
 #   def_nic1 def_nic2 optional default rows for the NIC questions
+#   extra             optional second header line (BIOS, health, CPU, memory)
 # shellcheck shell=bash disable=SC2154
 
 #---- show ----------------------------------------------------------------------------------------
 say ""
 say "== $source_desc: $model  serial=$serial  power=$power"
+[ -z "${extra:-}" ] || say "   $extra"
 [ -z "$vmedia" ] || say "   virtual CD: $vmedia"
 say ""
 say "Network ports"
@@ -51,10 +53,10 @@ field() { sed -n "${2}p" "$1" | cut -f"$3"; }
 
 say ""
 if [ -z "$id" ]; then
-  next=""; for i in $(seq -w 1 32); do v="BM${i}_HOSTNAME"; [ -n "${!v:-}" ] || { next="BM$i"; break; }; done
+  next=$(free_host_id)
   id=$(ask "Host block" "${next:-BM01}")
 fi
-[[ "$id" =~ ^BM(0[1-9]|[12][0-9]|3[0-2])$ ]] || die "discover: host block must be BM01..BM32, not $id"
+valid_host_id "$id" || die "discover: host block must be BM01..BM$MAX_HOSTS, not $id"
 if [ -z "$hostname" ]; then
   d="${bmc_hostname%%.*}"; d="${d,,}"
   hostname=$(ask "Hostname (short)" "$d")
@@ -108,12 +110,19 @@ if [ "$n_disks" -gt 0 ]; then
 fi
 
 #---- print ---------------------------------------------------------------------------------------
-verify="${BMC_CERT_VERIFICATION:-Disabled}"
+verify="$BMC_CERT_VERIFICATION"   # default from defaults.mk
 insecure=true; [ "$verify" != Enabled ] || insecure=false
-out="${TMP_DIR:-tmp}/discover"; mkdir -p "$out"
+out="${TMP_DIR:-$ROOT/tmp}/discover"; mkdir -p "$out"
+# What a BMC or a disk reports ends up in a file that Make includes. Keep only the characters such
+# values legitimately have, so nothing in them can be read as Make syntax.
+safe() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._:/+@=,-'; }
+safe_text() { printf '%s' "$1" | tr -d '$\\`' ; }
+root_serial=$(safe "$root_serial"); root_wwn=$(safe "$root_wwn"); bmc_address=$(safe "$bmc_address"); vmedia=$(safe "$vmedia")
+mac1=$(safe "$mac1"); mac2=$(safe "$mac2"); nicid1=$(safe "$nicid1"); nicid2=$(safe "$nicid2")
+data_paths=$(for p in $data_paths; do safe "$p"; echo; done | xargs)
 
 {
-  echo "# $id $hostname - $model, serial $serial (from $source_desc)"
+  echo "# $id $hostname - $(safe_text "$model, serial $serial (from $source_desc)")"
   echo "${id}_HOSTNAME=$hostname"
   [ "$role" = master ] || echo "${id}_ROLE=$role"
   if [ -n "${live:-}" ]; then

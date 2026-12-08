@@ -19,7 +19,12 @@ as a remote), not automatically.
 ## The Makefile is thin; scripts hold the logic
 
 The Makefile declares variables, the dependency graph and the order of day-2 steps. Anything with
-a loop or a condition is a script in `scripts/`.
+a loop or a condition is a script in `scripts/`, and anything two scripts need is a function in
+`scripts/lib.sh`: the address to ssh to, the ssh options, the Redfish transport and its TLS
+choice, wait-and-retry, publishing an ISO, the balance-slb check. Tool defaults live once, in
+`defaults.mk`, which the Makefile includes and `lib.sh` reads, so a script run by hand and a make
+target cannot disagree. The Makefile carries `.NOTPARALLEL`: its prerequisites are steps in an
+order, not independent jobs.
 
 *Why:* Make recipes are a poor programming language (every line a new shell, `$$` everywhere, no
 functions worth the name) and cannot be linted or run on their own. A script can be read top to
@@ -126,7 +131,18 @@ NIC next to masters with bonds). A new layout is a new file, not a new branch in
 
 The Redfish script likewise has no `if dell / if hpe`. What differs between BMC vendors is where
 the system and the virtual CD live in the Redfish tree, and those are values in the host block
-(`BMnn_BMC_ADDRESS`, `BMnn_VMEDIA`).
+(`BMnn_BMC_ADDRESS`, `BMnn_VMEDIA`). Neither has a default: a guessed virtual-media path would be a
+vendor default by another name. `make discover` prints both.
+
+## The env file is code
+
+Make includes `cluster.env`, so Make syntax in it is evaluated: `$(shell ...)` runs, on every
+target. That is what makes `$(HOME)` work, and it means an env file from someone else deserves
+the reading a script would get. Three things narrow what a value can do: `make validate` checks
+that host names, addresses, MACs, serials and device paths have the shape of one; `NODE=` must be
+exactly one host of the file, checked before any recipe runs; and hardware discovery strips what
+a BMC or a disk reports down to the characters such values really have before writing the block
+you paste.
 
 ## Day 2 is a baseline, then a hand-off
 

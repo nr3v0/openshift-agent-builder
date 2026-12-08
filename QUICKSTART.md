@@ -67,9 +67,11 @@ make discover BMC=<bmc address>
 
 To have the machine itself confirm it before you install (interface names, disk paths, whether
 the switch ports do LACP and carry your VLAN, whether the gateway answers), boot it once from a
-live ISO. No DHCP needed; a report is saved under `tmp/<cluster>/discover/`:
+live ISO. No DHCP needed; a report is saved under `tmp/<cluster>/discover/`. It needs
+`openshift-install`, so fetch the tools first:
 
 ```sh
+make clients
 make discover-live NODE=sno CONFIRM=yes
 ```
 
@@ -79,7 +81,7 @@ in `cluster.env.example`.
 ## 3. Tools and preflight
 
 ```sh
-make clients           # openshift-install, oc, butane, yq -> bin/
+make clients           # openshift-install, oc, butane, yq -> bin/ (if not done above)
 make validate          # env file, credential files, tool versions
 make dns-check         # the records from step 0
 ```
@@ -127,7 +129,8 @@ make status            # once the API answers
 ```
 
 When `make wait` finishes, the credentials are in `ocp/auth/`. **Copy that directory somewhere
-safe**; it is the only copy. If you booted from virtual media, `make bmc-media-eject NODE=sno`.
+safe**; it is the only copy. If you booted from virtual media, `make bmc-media-eject NODE=sno CONFIRM=yes`.
+`make wait` also removes the ISO it published: that file holds your pull secret.
 
 ## 7. Day 2
 
@@ -158,5 +161,5 @@ node with `AGENT_RENDEZVOUS_IP` coordinates; the others find it.
 
 Change `cluster.env`, run `make agent-image` again, boot again. Configs are always re-rendered and
 the ISO always rebuilt; the previous `ocp/` is moved to `ocp-<timestamp>/`. To reuse disks that
-held storage, wipe them first (`make storage-wipe CONFIRM=yes` on a running cluster, or from the
+held storage, wipe them first (`make storage-wipe-check` to see them, then `make storage-wipe CONFIRM=yes`, with `FORCE=yes` when they carry old LVM or Ceph signatures, on a running cluster, or from the
 BMC/BIOS).

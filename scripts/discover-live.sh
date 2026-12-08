@@ -62,7 +62,7 @@ layout="${LIVE_LAYOUT:-$(host_layout "$id")}"
 ip="${LIVE_IP:-$(hv "$id" IP)}"
 mac_1=$(hv "$id" MAC_1); mac_2=$(hv "$id" MAC_2)
 arch="${ISO_ARCH:-x86_64}"
-root="${ROOT:-$here/..}"
+root="$ROOT"
 out="${TMP_DIR:-$root/tmp}/discover"; mkdir -p "$out"
 iso_name="${CLUSTER_NAME:-cluster}-discover-$hostname.$arch.iso"
 iso="$out/$iso_name"
@@ -148,24 +148,13 @@ do_iso() {
        contents: {source: "data:,%5Bmain%5D%0Ano-auto-default%3D*%0A%0A%5Bconnection%5D%0Aconnection.lldp%3D1%0A"}}]}}' > "$w/live.ign"
   base=$(base_iso)
   rm -f "$iso"
-  for f in "$w"/net/*.nmconnection; do args+=(--network-keyfile "net/${f##*/}"); done
-  if command -v coreos-installer >/dev/null; then
-    (cd "$w" && coreos-installer iso customize --live-ignition live.ign "${args[@]}" -o "$iso" "$base")
-  elif command -v podman >/dev/null; then
-    podman run --rm --network=none --security-opt label=disable -v "$w":/w -v "$(dirname "$base")":/base:ro -v "$out":/out -w /w \
-      "${COREOS_INSTALLER_IMAGE:-quay.io/coreos/coreos-installer:release}" \
-      iso customize --live-ignition live.ign "${args[@]}" -o "/out/$iso_name" "/base/$(basename "$base")"
-  else die "discover-live: needs coreos-installer or podman"; fi
+  for f in "$w"/net/*.nmconnection; do args+=(--network-keyfile "$f"); done
+  CI_DIRS=("$w" "$out" "$(cd "$(dirname "$base")" && pwd)")
+  coreos_installer iso customize --live-ignition "$w/live.ign" "${args[@]}" -o "$iso" "$(cd "$(dirname "$base")" && pwd)/$(basename "$base")"
   rm -f "$w/live.ign"   # the keyfiles stay in $w/net for review
   say "✓ $iso  (layout $layout, ${ip:-dhcp}, $mac_1${mac_2:+ + $mac_2})"
   if [ -n "${ISO_PUBLISH_DIR:-}" ]; then
-    [ -d "$ISO_PUBLISH_DIR" ] || die "ISO_PUBLISH_DIR '$ISO_PUBLISH_DIR' is not a directory"
-    cp "$iso" "$ISO_PUBLISH_DIR/$iso_name.part" && mv -f "$ISO_PUBLISH_DIR/$iso_name.part" "$ISO_PUBLISH_DIR/$iso_name"
-    say "✓ published $ISO_PUBLISH_DIR/$iso_name"
-    if [ -n "$iso_url" ]; then
-      local want got; want=$(stat -c %s "$iso"); got=$(curl -skLI -m 20 -o /dev/null -w '%header{content-length}' "$iso_url" || true)
-      [ "$got" = "$want" ] && say "✓ $iso_url serves $got bytes" || die "$iso_url serves '$got' bytes, want $want"
-    fi
+    publish_iso "$iso" "$ISO_PUBLISH_DIR" "$iso_name" "$iso_url"
   else
     say "▶ ISO_PUBLISH_DIR is not set: boot the machine from that file yourself (USB, BMC console), then: make discover-live-gather NODE=$hostname"
   fi
@@ -175,21 +164,22 @@ do_iso() {
 do_boot() {
   [ -n "$(hv "$id" BMC_ADDRESS)" ] || die "${id}_BMC_ADDRESS is not set: boot $iso by hand, then make discover-live-gather NODE=$hostname"
   [ -n "$iso_url" ] || die "ISO_URL is not set: the BMC needs a URL to fetch the ISO from"
-  # a BMC refuses a new image while one is attached, often silently
-  if rf media-status | grep -q 'inserted=true'; then rf eject; fi
-  rf insert "$iso_url"
-  rf boot-cd
-  if rf status | grep -qw On; then rf restart; else rf on; fi
+  rf boot-iso "$iso_url"
 }
 
-do_finish() {
+do_finish() { # report what really happened: a BMC error must not read as "powered off"
+  local rc=0 done_=""
   if [ -n "$(hv "$id" BMC_ADDRESS)" ]; then
-    rf eject || true
-    rf off || true
+    if rf eject; then done_="virtual CD ejected"; else rc=1; say "❗$hostname: the virtual CD was NOT ejected - the machine boots the live ISO again next time"; fi
+    if rf off; then done_="${done_:+$done_, }powered off"; else rc=1; say "❗$hostname: power-off was NOT accepted - the machine may still be running the live ISO"; fi
+  else
+    say "ℹ $hostname: no ${id}_BMC_ADDRESS - remove the boot media and power the machine off yourself"
   fi
   if [ -n "${ISO_PUBLISH_DIR:-}" ]; then rm -f "$ISO_PUBLISH_DIR/$iso_name"; fi
   rm -rf "$iso" "$out/live-$hostname"
-  say "✓ $hostname: live ISO ejected and removed, machine powered off"
+  done_="${done_:+$done_, }discovery ISO removed"
+  if [ "$rc" = 0 ]; then say "✓ $hostname: $done_"; else say "❗$hostname: $done_ - see the errors above (make bmc-status, make bmc-media-status)"; fi
+  return "$rc"
 }
 
 #---- gather --------------------------------------------------------------------------------------
@@ -515,7 +505,7 @@ do_gather() {
   done < "$work/checks.tsv"
 
   # the whole report as one file
-  outdir="${TMP_DIR:-tmp}/discover"; mkdir -p "$outdir"; report="$outdir/$hostname.report.md"
+  outdir="${TMP_DIR:-$ROOT/tmp}/discover"; mkdir -p "$outdir"; report="$outdir/$hostname.report.md"
   cell() { sed 's/|/\\|/g'; }
   {
     echo "# Discovery report: $hostname"

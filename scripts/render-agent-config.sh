@@ -27,7 +27,7 @@ umask 077
 { "$here/render.sh" "$TEMPLATE_DIR/agent-config.yaml.tpl"; "$here/render-hosts.sh" --layout; } > "$out"
 
 export NTP_SERVERS="${NTP_SERVERS:-}" NAMESERVERS="${NAMESERVERS:-}" SEARCH_DOMAINS="${SEARCH_DOMAINS:-}"
-list='split(" ") | map(select(. != ""))'
+list="$YQ_LIST"
 
 if [ -n "$NTP_SERVERS" ]; then yq -i ".additionalNTPSources = (strenv(NTP_SERVERS) | $list)" "$out"; fi
 
@@ -41,10 +41,7 @@ fi
 
 # NICs whose segmentation offload hangs the transmitter (Realtek RTL8168h on r8169; docs/NETWORK-LAYOUTS.md).
 # nmstate writes this into the NetworkManager profile, so it holds on the ISO and on the installed node.
-export NIC_TSO_SG_OFF="${NIC_TSO_SG_OFF:-}"
-if [ -n "$NIC_TSO_SG_OFF" ]; then
-  yq -i "(.hosts[].networkConfig.interfaces[] | select(.type == \"ethernet\" and ([.name] - (strenv(NIC_TSO_SG_OFF) | $list) | length == 0)) | .ethtool.feature) = {\"tx-tcp-segmentation\": false, \"tx-tcp6-segmentation\": false, \"tx-scatter-gather\": false}" "$out"
-fi
+if [ -n "${NIC_TSO_SG_OFF:-}" ]; then tso_sg_off "$out" '.hosts[].networkConfig.interfaces'; fi
 
 # NICs that are present (or may be plugged in later) and must stay unconfigured. Without a profile
 # NetworkManager auto-activates "Wired connection N" on such a NIC: a DHCP lease and a second default
@@ -54,9 +51,6 @@ for id in $(host_ids); do
   unused=$(hv "$id" NIC_UNUSED); unused=${unused:-${NIC_UNUSED:-}}
   [ -n "$unused" ] || continue
   h=$(hv "$id" HOSTNAME)
-  if [ "$(H="$h" yq '[.hosts[] | select(.hostname == strenv(H)) | select(has("networkConfig"))] | length' "$out")" = 0 ]; then
-    say "ℹ $h: NIC_UNUSED ignored, the host has no static networkConfig"; continue
-  fi
   for n in $unused; do
     if [ "$(H="$h" N="$n" yq '[.hosts[] | select(.hostname == strenv(H)) | .networkConfig.interfaces[] | select(.name == strenv(N))] | length' "$out")" != 0 ]; then
       die "render-agent-config: $h: $n is in NIC_UNUSED and is also used by the network layout"

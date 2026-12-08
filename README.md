@@ -33,7 +33,7 @@ adding nodes to an existing cluster. See [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.
 
 - A Linux workstation with `make` (GNU Make 4+), `bash`, `curl`, `jq`, `envsubst` (gettext), `dig`,
   `openssl`, `ssh`; `ipmitool` only for BMCs without Redfish; `nmstatectl` recommended (local validation of network configs); `podman` or
-  `coreos-installer` only for `make iso-password` and `make discover-live`.
+  `coreos-installer`, and `uuidgen`, only for `make iso-password` and `make discover-live`.
 - `make clients` downloads the rest into `bin/`: `openshift-install`, `oc`, `butane`, `yq`.
 - A pull secret from <https://console.redhat.com/openshift/install/pull-secret> and an SSH key pair.
 - DNS records for `api`, `api-int` and `*.apps` (required), ideally also for every node, and unused
@@ -46,15 +46,15 @@ adding nodes to an existing cluster. See [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.
 
 ```sh
 make init EXAMPLE=compact      # cluster.env + secrets.env from examples/
+make clients                   # release-matched tools into bin/
 make discover BMC=<address>    # optional: read MACs and disk serials from a BMC, per machine
 make discover-live NODE=<name> CONFIRM=yes   # optional: boot a live ISO for NIC names, by-id disks, LACP/VLAN and network proof
 $EDITOR cluster.env            # every CHANGEME must go
-make clients                   # release-matched tools into bin/
 make validate dns-check        # preflight: files, tools, DNS
 make validate-manifests        # render, check, and let openshift-install judge the result
 make agent-image publish-iso   # build the ISO, copy it to ISO_PUBLISH_DIR
 make bmc-boot-iso NODE=master1 CONFIRM=yes     # per node - or boot them your own way
-make wait                      # bootstrap-complete, then install-complete
+make wait                      # bootstrap-complete, then install-complete; removes the published ISO
 make status
 make day2                      # nmstate, storage, registry, gitops (the DAY2 list)
 ```
@@ -66,6 +66,7 @@ the Makefile sees, without reading a secret.
 
 ```
 Makefile                 target graph and order of operations; logic is in scripts/
+defaults.mk              tool defaults, read by the Makefile and by the scripts
 cluster.env.example      reference for every variable
 examples/                working env files: sno, tnf, tna, compact, ha-workers
 secrets.env.example      BMC credentials (the real secrets.env is gitignored)
@@ -76,10 +77,12 @@ templates/
   nmstate-balance-slb.yml.tpl                      br-ex on an OVS balance-slb bond
   mirror/                oc-mirror ImageSetConfiguration
 custom-openshift/        your own install-time manifests, copied as they are
-scripts/                 rendering, checks, client download, BMC and live discovery, Redfish, storage, registry
+scripts/                 rendering, checks, client download, BMC and live discovery, Redfish, storage, registry;
+                         lib.sh holds what they share
 postinstall/             day-2 baseline, numbered in apply order
 docs/                    why it is built and ordered this way
 README.md QUICKSTART.md USAGE.md   overview, first cluster step by step, every target
+FINDINGS.md TODO.md      what reviews found and what was done; what is open or untested
 bin/ ocp/ tmp/           generated; gitignored
 ```
 
@@ -89,6 +92,10 @@ bin/ ocp/ tmp/           generated; gitignored
 |---|---|---|
 | `tmp/<cluster>/ocp/` | rendered `install-config.yaml` and `agent-config.yaml` (with the pull secret) | disposable, re-rendered every time |
 | `tmp/<cluster>/discover/` | per-host discovery output and `<host>.report.md` | until the values are in `cluster.env` |
+| `tmp/<cluster>/slb/` | rendered balance-slb MachineConfigs | disposable |
+| `tmp/mirror/` | oc-mirror workspace | yes, between mirror runs |
+| `tmp/rhcos/` | cached RHCOS live ISO for `make discover-live` (about 800 MB) | disposable |
+| `ISO_PUBLISH_DIR` | the published agent ISO. **It holds the pull secret** (and BMC credentials for two-node with fencing) | no: `make wait` removes it after install-complete, `make unpublish-iso` at any time |
 | `ocp/` | installer state, the ISO, **`auth/kubeconfig` and `auth/kubeadmin-password`** | yes, it is the only copy; back it up outside the clone |
 | `ocp-<timestamp>/` | the previous `ocp/`, moved aside when you rebuild | until you are sure |
 | `bin/` | downloaded clients | disposable |

@@ -16,8 +16,7 @@ What the builder takes for granted. If one of these is not true for you, expect 
   Platform `baremetal` requires the VIPs and the control-plane nodes in one layer-2 segment.
 - **At most two uplinks per node are described** for the install. More NICs, storage networks and
   VM bridges are day-2 work (NMState).
-- **Up to 32 hosts**, `BM01` to `BM32`. The limit is one line in the Makefile and in
-  `scripts/lib.sh`.
+- **Up to 32 hosts**, `BM01` to `BM32`. The limit is `MAX_HOSTS` in `defaults.mk`.
 - **The install disk is identifiable** by serial or WWN and is the same partition layout for all
   nodes of a role when day-0 partition manifests are used.
 
@@ -40,7 +39,8 @@ What the builder takes for granted. If one of these is not true for you, expect 
 
 ## About the workstation
 
-- Linux, GNU Make 4+, bash 4+, GNU coreutils and gettext. macOS will need GNU tools at least.
+- Linux, GNU Make 4+, bash 4.4+, GNU coreutils and gettext, curl 7.76 or later (what RHEL 9
+  ships). macOS will need GNU tools at least.
 - `yq` is mikefarah/yq v4 (the Python `yq` has a different language; `make validate` checks).
 - The clone lives on a filesystem with normal permissions (`tmp/` is made mode 700).
 
@@ -48,8 +48,10 @@ What the builder takes for granted. If one of these is not true for you, expect 
 
 Verified while building this repository, without hardware:
 
-- every example env file renders, passes `check-config`, and is accepted by
-  `openshift-install agent create cluster-manifests` from release 5.0.1;
+- every example env file, once its `CHANGEME` placeholders are filled in, renders, passes
+  `check-config`, and is accepted by `openshift-install agent create cluster-manifests` from
+  release 5.0.1. As shipped, four of the five stop at `check-config` on those placeholders, which
+  is what they are for;
 - every host network layout passes `nmstatectl gc`; the balance-slb state does too;
 - every day-0 Butane template transpiles with `butane --strict`;
 - every `postinstall/` kustomization builds; the templated resources render;
@@ -98,7 +100,14 @@ Not tested at all, written from the documentation:
 
 - two-node with arbiter beyond config validation;
 - `SLB_PIVOT=day0` (documented as an install-time manifest, not tried here);
-- `NIC_UNUSED`, the reboot path of `make slb-rollout`, and `NIC_TSO_SG_OFF` at MTU 1500;
+- `NIC_UNUSED`, and `NIC_TSO_SG_OFF` at MTU 1500;
+- in `make slb-rollout`: resuming after an interruption (uncordoning a node left cordoned), and
+  stopping on a failed drain. The plain reboot path ran on the compact cluster above, before those
+  two were added;
+- the virtual-media targets after their rework onto one Redfish transport: the read-only ones
+  (`bmc-status`, `bmc-media-status`, `inventory`, `cpus`) ran against iDRAC 9 and iLO 5, the ones
+  that act (`bmc-boot-iso`, insert, eject, power) did not;
+- `make storage-wipe` with its new in-use checks, and `make csr`, against a cluster;
 - `REGISTRY_STORAGE=s3` against a store that accepts registry pushes;
 - `STORAGE=odf` through this script (Local Storage `LocalVolume` then StorageCluster);
 - PXE boot end to end; `make iso-password` against a 5.0 ISO;

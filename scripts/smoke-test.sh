@@ -53,11 +53,11 @@ events() { oc -n "$ns" get events --sort-by=.lastTimestamp 2>/dev/null | tail -5
 oc create namespace "$ns" >/dev/null || die "smoke-test: cannot create namespace $ns"
 
 # --- storage -----------------------------------------------------------------------------------
-sc=$(oc get sc -o json | jq -r '[.items[] | select(.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true") | .metadata.name][0] // ""')
+sc=$(default_sc)
 if [ -z "$sc" ]; then
   echo "ℹ storage: no default StorageClass, skipped"
 else
-  case "$(oc get sc "$sc" -o jsonpath='{.provisioner}')" in *cephfs*|nfs.csi.k8s.io) mode=ReadWriteMany ;; *) mode=ReadWriteOnce ;; esac
+  mode=$(sc_access_mode "$sc")
   oc -n "$ns" apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: PersistentVolumeClaim

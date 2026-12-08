@@ -12,7 +12,7 @@
 #   S3_REGION                s3: default us-east-1 (what most non-AWS stores expect)
 #   S3_CA_FILE               s3: PEM bundle the endpoint's certificate chains to, when it is not public
 #   S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY   s3: from secrets.env, never from cluster.env
-#   REGISTRY_STORAGE_CLASS   default: the cluster's default StorageClass
+#   REGISTRY_STORAGE_CLASS   default: ocs-storagecluster-cephfs when it exists, else the cluster's default StorageClass
 #   REGISTRY_ACCESS_MODE     default: ReadWriteMany for a CephFS or csi-driver-nfs class, otherwise ReadWriteOnce
 #   REGISTRY_SIZE            default 100Gi
 #
@@ -29,11 +29,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 P="${POSTINSTALL_DIR:-$here/../postinstall}/30-registry"
 
 wait_rollout() {
-  echo "waiting for the image-registry deployment"; local t=0
-  until oc get deploy/image-registry -n openshift-image-registry >/dev/null 2>&1; do
-    t=$((t + 10)); [ "$t" -le 300 ] || die "no image-registry deployment after 5 min: oc get co image-registry"
-    sleep 10
-  done
+  wait_for 300 "the image-registry deployment (oc get co image-registry)" oc get deploy/image-registry -n openshift-image-registry
   oc rollout status deploy/image-registry -n openshift-image-registry --timeout=900s
 }
 
@@ -44,7 +40,7 @@ registry_s3() {
   load_secrets
   : "${S3_ENDPOINT:?S3_ENDPOINT is not set}" "${S3_BUCKET_NAME:?S3_BUCKET_NAME is not set}"
   : "${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID not set (${SECRETS_FILE:-secrets.env})}" "${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY not set (${SECRETS_FILE:-secrets.env})}"
-  local replicas="${REGISTRY_REPLICAS:-2}" region="${S3_REGION:-us-east-1}" ca=null nodes
+  local replicas="$REGISTRY_REPLICAS" region="${S3_REGION:-us-east-1}" ca=null nodes
   nodes=$(oc get nodes --no-headers | wc -l); [ "$nodes" -gt 1 ] || replicas=1
   oc create secret generic image-registry-private-configuration-user -n openshift-image-registry --dry-run=client -o yaml \
     --from-file=REGISTRY_STORAGE_S3_ACCESSKEY=<(printf %s "$S3_ACCESS_KEY_ID") \
@@ -65,7 +61,7 @@ registry_s3() {
   wait_rollout
 }
 
-case "${REGISTRY_STORAGE:-pvc}" in
+case "$REGISTRY_STORAGE" in
   s3) registry_s3; exit 0 ;;
   pvc) ;;
   *) die "REGISTRY_STORAGE=${REGISTRY_STORAGE} is not one of pvc, s3" ;;
@@ -73,9 +69,7 @@ esac
 
 sc="${REGISTRY_STORAGE_CLASS:-}"
 if [ -z "$sc" ] && oc get sc ocs-storagecluster-cephfs >/dev/null 2>&1; then sc=ocs-storagecluster-cephfs; fi
-if [ -z "$sc" ]; then
-  sc=$(oc get sc -o json | jq -r '[.items[] | select(.metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true") | .metadata.name][0] // ""')
-fi
+[ -n "$sc" ] || sc=$(default_sc)
 if [ -z "$sc" ]; then
   echo "ℹ no REGISTRY_STORAGE_CLASS and no default StorageClass: the image registry is left as it is"
   echo "  (run make storage first, or set REGISTRY_STORAGE_CLASS)"
@@ -83,20 +77,17 @@ if [ -z "$sc" ]; then
 fi
 oc get sc "$sc" >/dev/null || die "StorageClass $sc does not exist"
 
-mode="${REGISTRY_ACCESS_MODE:-}"
-if [ -z "$mode" ]; then
-  case "$(oc get sc "$sc" -o jsonpath='{.provisioner}')" in *cephfs*|nfs.csi.k8s.io) mode=ReadWriteMany ;; *) mode=ReadWriteOnce ;; esac
-fi
+mode="${REGISTRY_ACCESS_MODE:-$(sc_access_mode "$sc")}"
 nodes=$(oc get nodes --no-headers | wc -l)
 if [ "$mode" = ReadWriteMany ] && [ "$nodes" -gt 1 ]; then replicas=2; strategy=RollingUpdate; else replicas=1; strategy=Recreate; fi
-echo "registry: StorageClass $sc, $mode, ${REGISTRY_SIZE:-100Gi}, $replicas replica(s), $strategy"
+echo "registry: StorageClass $sc, $mode, $REGISTRY_SIZE, $replicas replica(s), $strategy"
 
-REG_STORAGE_CLASS="$sc" REG_ACCESS_MODE="$mode" REGISTRY_SIZE="${REGISTRY_SIZE:-100Gi}" "$here/render.sh" "$P/pvc.yaml.tpl" | oc apply -f -
+REG_STORAGE_CLASS="$sc" REG_ACCESS_MODE="$mode" "$here/render.sh" "$P/pvc.yaml.tpl" | oc apply -f -
 # emptyDir: null drops any temporary emptyDir storage (the ODF two-node DRBD setup configures one);
 # s3: null drops an earlier REGISTRY_STORAGE=s3 setup (only one storage type may be set), and the
 # key Secret and CA bundle that went with it are removed below.
-oc patch configs.imageregistry.operator.openshift.io cluster --type merge -p \
-  "{\"spec\":{\"managementState\":\"Managed\",\"replicas\":$replicas,\"rolloutStrategy\":\"$strategy\",\"storage\":{\"managementState\":\"Managed\",\"emptyDir\":null,\"s3\":null,\"pvc\":{\"claim\":\"image-registry-storage\"}}}}"
+oc patch configs.imageregistry.operator.openshift.io cluster --type merge -p "$(jq -cn --argjson n "$replicas" --arg s "$strategy" \
+  '{spec:{managementState:"Managed",replicas:$n,rolloutStrategy:$s,storage:{managementState:"Managed",emptyDir:null,s3:null,pvc:{claim:"image-registry-storage"}}}}')"
 wait_rollout
 oc delete secret image-registry-private-configuration-user -n openshift-image-registry --ignore-not-found
 oc delete configmap image-registry-s3-bundle -n openshift-config --ignore-not-found

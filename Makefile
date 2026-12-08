@@ -8,6 +8,9 @@
 
 SHELL := bash
 .SHELLFLAGS := -o pipefail -c
+# Prerequisites are steps in an order (render, check, move ocp/ aside, stage, build). Run with -j
+# they would overlap, and an ISO could be built from half-staged inputs.
+.NOTPARALLEL:
 
 ENVFILE ?= cluster.env
 SECRETS_FILE ?= secrets.env
@@ -21,23 +24,20 @@ OCP_DIR := $(ROOT)/ocp
 # bin/ first: `make clients` puts the release-matched oc, openshift-install, butane and yq there
 export PATH := $(ROOT)/bin:$(PATH)
 
-# Tool defaults. These describe how the builder behaves, not your site; override them in cluster.env.
-RELEASE_CHANNEL ?= stable
-ARCHITECTURE ?= amd64
-BUTANE_SPEC ?= 4.20.0
-STORAGE ?= none
-DAY2 ?= nmstate storage registry gitops
-SLB_PIVOT ?= day2
-BMC_CERT_VERIFICATION ?= Enabled
-REGISTRY_SIZE ?= 100Gi
-GITOPS_REPO_REVISION ?= main
-GITOPS_REPO_PATH ?= .
+# Tool defaults (STORAGE, DAY2, ...) live in defaults.mk, which scripts/lib.sh reads too.
+include $(ROOT)/defaults.mk
 MIRROR_WORKSPACE ?= $(ROOT)/tmp/mirror
 
 ifneq (,$(wildcard $(ENVFILE)))
     include $(ENVFILE)
 endif
 
+# Per-cluster scratch directory. A TMP_DIR inherited from the shell's environment is ignored (it
+# is a common variable, and `make clean` removes this directory); set it in the env file or on the
+# command line to move it.
+ifeq ($(origin TMP_DIR),environment)
+    TMP_DIR := $(ROOT)/tmp/$(CLUSTER_NAME)
+endif
 TMP_DIR ?= $(ROOT)/tmp/$(CLUSTER_NAME)
 ISO_ARCH := $(if $(filter arm64,$(ARCHITECTURE)),aarch64,$(if $(filter amd64,$(ARCHITECTURE)),x86_64,$(ARCHITECTURE)))
 AGENT_IMAGE := $(OCP_DIR)/agent.$(ISO_ARCH).iso
@@ -49,40 +49,30 @@ NODE_DOMAIN ?= $(CLUSTER_DOMAIN)
 # Override on the command line only: make status KUBECONFIG=/path
 KUBECONFIG := $(OCP_DIR)/auth/kubeconfig
 
-SSH_OPTS := $(if $(SSH_PRIVATE_KEY_FILE),-i $(SSH_PRIVATE_KEY_FILE)) -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10
-
 # Everything above and everything in ENVFILE reaches the scripts through the environment.
 export
 
 # Nodes = the BMnn blocks in the env file
-SEQ := 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+SEQ := $(shell seq -f %02g 1 $(MAX_HOSTS))
 NODE_IDS := $(strip $(foreach i,$(SEQ),$(if $(BM$(i)_HOSTNAME),BM$(i))))
 NODE_NAMES := $(foreach id,$(NODE_IDS),$($(id)_HOSTNAME))
 MASTER_IDS := $(strip $(foreach id,$(NODE_IDS),$(if $(filter master,$(or $($(id)_ROLE),master)),$(id))))
 BMC_IDS := $(strip $(foreach id,$(NODE_IDS),$(if $($(id)_BMC_ADDRESS),$(id))))
 node_id = $(firstword $(foreach id,$(NODE_IDS),$(if $(filter $(1),$($(id)_HOSTNAME) $(id)),$(id))))
-# address to ssh to: the static IP, or the node's FQDN when the layout is DHCP
-node_addr = $(or $($(1)_IP),$($(1)_HOSTNAME).$(NODE_DOMAIN))
+
+# NODE= ends up in commands, so it must be exactly one known host name or BMnn id
+ifneq ($(strip $(NODE)),)
+    ifneq ($(words $(NODE)),1)
+        $(error NODE must be one host, one of: $(NODE_NAMES))
+    endif
+    ifneq ($(filter-out $(NODE_NAMES) $(NODE_IDS),$(NODE)),)
+        $(error NODE=$(NODE) is not a host in $(ENVFILE) (have: $(NODE_NAMES)))
+    endif
+endif
 
 define newline
 
 
-endef
-
-# wait until a CRD exists and is established (oc wait fails outright on a missing CRD)
-define wait_for_crd
-	@echo "waiting for CRD $(1)"; t=0; \
-	until oc get crd $(1) >/dev/null 2>&1; do \
-	  t=$$((t+10)); [ $$t -le 900 ] || { echo "❗timeout waiting for CRD $(1)"; exit 1; }; sleep 10; \
-	done
-	oc wait --for condition=established --timeout=120s crd/$(1)
-endef
-
-# operator webhooks lag the CRD; retry the instance apply instead of sleeping a fixed time
-define apply_retry
-	@t=0; until oc apply -k $(1); do \
-	  t=$$((t+15)); [ $$t -le 600 ] || { echo "❗giving up on $(1)"; exit 1; }; echo "retrying in 15s"; sleep 15; \
-	done
 endef
 
 # destructive and power targets need CONFIRM=yes on the command line
@@ -94,18 +84,25 @@ define require_node
 	@[ -n "$(call node_id,$(NODE))" ] || { echo "❗set NODE=<$(NODE_NAMES)>"; exit 1; }
 endef
 
+# $(call bmc_each,<script>,<arguments>): run <script> <BMnn> <arguments> for every host with a
+# BMC; fail if any of them fails
+define bmc_each
+	@[ -n "$(BMC_IDS)" ] || { echo "❗no BMnn_BMC_ADDRESS in $(ENVFILE)"; exit 1; }
+	@rc=0; $(foreach id,$(BMC_IDS),$(SCRIPTS)/$(1) $(id) $(2) || rc=1;) exit $$rc
+endef
+
 define require_topology
 	@[ "$(TOPOLOGY)" = "$(1)" ] || { echo "❗this target is for TOPOLOGY=$(1) (this cluster is $(TOPOLOGY))"; exit 1; }
 endef
 
-unexport DISCOVER_ANSWERS newline wait_for_crd apply_retry require_confirm require_node require_topology node_id node_addr SEQ
+unexport DISCOVER_ANSWERS newline require_confirm require_node require_topology bmc_each node_id SEQ
 
-.PHONY: default help showconfig p-% init validate clients dns-check configs install-config.yaml agent-config.yaml \
+.PHONY: default help showconfig init validate clients dns-check configs install-config.yaml agent-config.yaml \
 	check-config validate-manifests create-temp-dir backup-ocp-folder replace-ocp-folder prepare day0-manifests \
-	agent-image publish-iso iso-password agent-pxe install wait wait-for-bootstrap wait-for-install-complete \
+	agent-image publish-iso unpublish-iso iso-password agent-pxe install wait wait-for-bootstrap wait-for-install-complete \
 	status agent-logs ssh csr discover discover-live discover-live-iso discover-live-boot discover-live-gather discover-live-finish discover-live-confirm inventory cpus memory bmc-status bmc-on bmc-off bmc-restart bmc-boot-cd \
 	bmc-media-status bmc-media-insert bmc-media-eject bmc-boot-iso tnf-status fencing-status fencing-test \
-	day2 nmstate storage storage-wipe storage-status registry virt auth-htpasswd cluster-admins gitops \
+	day2 nmstate storage storage-wipe-check storage-wipe storage-status registry virt auth-htpasswd cluster-admins gitops \
 	slb-machineconfig slb-pivot slb-rollout slb-check mtu-check nic-check smoke-test mirror-config mirror mirror-apply update-pull-secret \
 	generate-password clean FORCE
 
@@ -137,27 +134,7 @@ p-%:
 
 ## Validate the environment, credential files and tools (no network access)
 validate:
-	@rc=0; \
-	[ -r "$(ENVFILE)" ] || { echo "❗$(ENVFILE) not found - make init EXAMPLE=<name>"; exit 1; }; \
-	if grep -nE '^[A-Za-z0-9_]+[[:space:]]*[:?+]?=.*([[:space:]]+#.*|[[:space:]]+)$$' "$(ENVFILE)"; then \
-	  echo "❗$(ENVFILE): the lines above end in blanks or a trailing comment - Make keeps them in the value. Put comments on their own line"; rc=1; fi; \
-	for v in CLUSTER_NAME BASE_DOMAIN TOPOLOGY RELEASE_VERSION NET_LAYOUT AGENT_RENDEZVOUS_IP PULL_SECRET_FILE SSH_PUB_KEY_FILE; do \
-	  [ -n "$${!v}" ] || { echo "❗$$v is not set in $(ENVFILE)"; rc=1; }; \
-	done; \
-	[ -n "$(NODE_IDS)" ] || { echo "❗no BMnn_HOSTNAME block in $(ENVFILE)"; rc=1; }; \
-	jq -e .auths "$(PULL_SECRET_FILE)" >/dev/null 2>&1 || { echo "❗pull secret unreadable or not JSON: $(PULL_SECRET_FILE)"; rc=1; }; \
-	[ -r "$(SSH_PUB_KEY_FILE)" ] || { echo "❗ssh public key unreadable: $(SSH_PUB_KEY_FILE)"; rc=1; }; \
-	if [ -e "$(SECRETS_FILE)" ] && [ "$$(stat -c %a $(SECRETS_FILE))" != 600 ]; then echo "❗$(SECRETS_FILE) should be mode 600 (chmod 600 $(SECRETS_FILE))"; rc=1; fi; \
-	if git -C $(ROOT) ls-files --error-unmatch $(SECRETS_FILE) >/dev/null 2>&1; then echo "❗$(SECRETS_FILE) is tracked by git - remove it from the index"; rc=1; fi; \
-	for t in openshift-install oc yq jq butane envsubst curl; do \
-	  command -v $$t >/dev/null || { echo "❗missing tool: $$t (make clients)"; rc=1; }; \
-	done; \
-	if command -v yq >/dev/null && ! yq --version 2>&1 | grep -q mikefarah; then echo "❗yq must be mikefarah/yq v4 (make clients)"; rc=1; fi; \
-	command -v nmstatectl >/dev/null || echo "ℹ nmstatectl not found: network configs will not be validated locally"; \
-	if command -v openshift-install >/dev/null; then v=$$(openshift-install version | head -1 | awk '{print $$2}'); \
-	  case "$$v" in $(RELEASE_VERSION)*) ;; *) echo "❗openshift-install is $$v, RELEASE_VERSION is $(RELEASE_VERSION) (make clients)"; rc=1;; esac; fi; \
-	[ $$rc -eq 0 ] && echo "✅ environment OK: $(CLUSTER_DOMAIN), $(TOPOLOGY), nodes: $(NODE_NAMES)"; \
-	exit $$rc
+	@$(SCRIPTS)/validate.sh
 
 ## Download oc, openshift-install, butane and yq for RELEASE_VERSION into bin/ (add CLIENTS="... oc-mirror" for more)
 clients:
@@ -180,7 +157,9 @@ dns-check:
 #==============================================================================================
 
 create-temp-dir:
-	@mkdir -p $(TMP_DIR)/ocp && chmod 700 $(ROOT)/tmp $(TMP_DIR)
+	@[ -n "$(CLUSTER_NAME)" ] || { echo "❗CLUSTER_NAME is not set - is there a $(ENVFILE)? (make init EXAMPLE=<name>)"; exit 1; }
+	@mkdir -p $(TMP_DIR)/ocp && chmod 700 $(TMP_DIR)
+	@case "$(TMP_DIR)" in $(ROOT)/tmp/*) chmod 700 $(ROOT)/tmp;; esac
 
 # FORCE: the real inputs are environment variables, which make cannot see as prerequisites.
 # Depending only on the template would happily reuse a config rendered from yesterday's env file.
@@ -217,7 +196,7 @@ replace-ocp-folder:
 	@if [ -d $(OCP_DIR) ] && [ -n "$$(find $(OCP_DIR) -type f -print -quit)" ]; then \
 	  b=$(OCP_DIR)-$$(date +%Y%m%d-%H%M%S); mv $(OCP_DIR) $$b && echo "ocp/ moved to $$b"; \
 	else rm -rf $(OCP_DIR); fi
-	@mkdir -p $(OCP_DIR)/auth $(OCP_DIR)/openshift
+	@mkdir -p $(OCP_DIR)/auth $(OCP_DIR)/openshift && chmod 700 $(OCP_DIR)
 
 ## Preflight, render, move the old ocp/ aside and stage fresh configs + day-0 manifests in ocp/
 prepare: validate configs replace-ocp-folder day0-manifests
@@ -243,18 +222,16 @@ agent-image: prepare
 	@ls -l $(AGENT_IMAGE)
 	@echo "▶ next: make publish-iso (or copy the ISO yourself), boot every node from it, then: make wait"
 
-## Copy the ISO to ISO_PUBLISH_DIR and, when ISO_URL is set, verify that the URL serves it
+## Copy the ISO to ISO_PUBLISH_DIR and, when ISO_URL is set, verify that the URL serves it (the ISO holds the pull secret)
 publish-iso:
 	@[ -r $(AGENT_IMAGE) ] || { echo "❗no $(AGENT_IMAGE) - make agent-image"; exit 1; }
-	@[ -n "$(ISO_PUBLISH_DIR)" ] && [ -d "$(ISO_PUBLISH_DIR)" ] || { echo "❗ISO_PUBLISH_DIR '$(ISO_PUBLISH_DIR)' is not a directory"; exit 1; }
-	@# copy to .part and rename: a BMC must never be handed a half-written file
-	cp $(AGENT_IMAGE) $(ISO_PUBLISH_DIR)/$(ISO_NAME).part && mv -f $(ISO_PUBLISH_DIR)/$(ISO_NAME).part $(ISO_PUBLISH_DIR)/$(ISO_NAME)
-	@ls -l $(ISO_PUBLISH_DIR)/$(ISO_NAME)
-	@if [ -n "$(ISO_URL)" ]; then want=$$(stat -c %s $(AGENT_IMAGE)); \
-	  got=$$(curl -skLI -m 20 -o /dev/null -w '%header{content-length}' $(ISO_URL)); \
-	  [ "$$got" = "$$want" ] && echo "✓ $(ISO_URL) serves $$got bytes" || { echo "❗$(ISO_URL) serves '$$got' bytes, want $$want"; exit 1; }; fi
+	@$(SCRIPTS)/publish-iso.sh publish $(AGENT_IMAGE) $(ISO_NAME)
 
-## Make a copy of the ISO with a console password for user core (for debugging a failed boot; needs podman)
+## Remove the published ISO and PXE files again (make wait does this after install-complete; KEEP_ISO=yes keeps them)
+unpublish-iso:
+	@$(SCRIPTS)/publish-iso.sh unpublish $(ISO_NAME)
+
+## Make a copy of the ISO with a console password for user core (for debugging a failed boot; needs coreos-installer or podman)
 iso-password:
 	@[ -r $(AGENT_IMAGE) ] || { echo "❗no $(AGENT_IMAGE) - make agent-image"; exit 1; }
 	$(SCRIPTS)/iso-password.sh $(AGENT_IMAGE)
@@ -274,8 +251,11 @@ agent-pxe: prepare
 install: validate dns-check agent-image publish-iso
 	@echo "▶ boot every node from the ISO (make bmc-boot-iso NODE=<name> CONFIRM=yes), then: make wait"
 
-## Wait for bootstrap-complete, then install-complete
+## Wait for bootstrap-complete, then install-complete; then remove the published ISO (KEEP_ISO=yes keeps it)
 wait: wait-for-bootstrap wait-for-install-complete
+	@if [ "$(KEEP_ISO)" = yes ]; then echo "ℹ KEEP_ISO=yes: the published ISO stays (it holds the pull secret; make unpublish-iso)"; \
+	else $(SCRIPTS)/publish-iso.sh unpublish $(ISO_NAME); fi
+	@echo "▶ eject the virtual media (make bmc-media-eject NODE=<name> CONFIRM=yes), then: make day2"
 
 wait-for-bootstrap:
 	openshift-install agent wait-for bootstrap-complete --dir $(OCP_DIR) --log-level info
@@ -285,12 +265,12 @@ wait-for-install-complete:
 
 ## Follow the installer services on the rendezvous host over ssh (works before the API exists)
 agent-logs:
-	ssh $(SSH_OPTS) core@$(AGENT_RENDEZVOUS_IP) 'sudo journalctl -f -u assisted-service.service -u agent.service -u bootkube.service -u node-zero.service'
+	$(SCRIPTS)/ssh-node.sh -a $(AGENT_RENDEZVOUS_IP) 'sudo journalctl -f -u assisted-service.service -u agent.service -u bootkube.service -u node-zero.service'
 
 ## ssh to NODE=<name> as core
 ssh:
 	$(call require_node)
-	ssh $(SSH_OPTS) core@$(call node_addr,$(call node_id,$(NODE)))
+	$(SCRIPTS)/ssh-node.sh $(NODE)
 
 ## Cluster version, nodes, machine config pools and any cluster operator that is not healthy
 status:
@@ -299,11 +279,9 @@ status:
 	-oc get mcp
 	-@oc get co --no-headers | awk '$$3 != "True" || $$4 != "False" || $$5 != "False" {bad=1; print "❗" $$0} END {if (!bad) print "✓ all cluster operators available, not progressing, not degraded"}'
 
-## Approve pending CSRs (twice: serving CSRs appear only after the client CSRs are approved)
+## Approve the pending kubelet CSRs of this cluster's nodes (twice: serving CSRs follow the client ones); others are listed
 csr:
-	oc get csr -o go-template='{{range .items}}{{if not .status}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' | xargs -r oc adm certificate approve
-	sleep 5
-	oc get csr -o go-template='{{range .items}}{{if not .status}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' | xargs -r oc adm certificate approve
+	@$(SCRIPTS)/csr-approve.sh
 
 #==============================================================================================
 # 5. BMC (Redfish) - hosts with BMnn_BMC_ADDRESS; credentials from secrets.env
@@ -349,17 +327,17 @@ discover-live-finish:
 	$(call require_confirm,this powers $(NODE) off)
 	@$(SCRIPTS)/discover-live.sh finish $(NODE)
 
-## Model, serial, power, health, NIC MACs/links and drives of every node from its BMC (read-only)
-inventory:
-	@$(foreach id,$(BMC_IDS),$(SCRIPTS)/redfish.sh $(id) inventory;)
+## Model, serial, BIOS, health, CPU/memory, NIC MACs/links and drives of every node from its BMC (read-only)
+inventory: create-temp-dir
+	$(call bmc_each,discover.sh,--list)
 
 ## Every CPU socket of every node from its BMC (read-only)
 cpus:
-	@$(foreach id,$(BMC_IDS),$(SCRIPTS)/redfish.sh $(id) cpus;)
+	$(call bmc_each,redfish.sh,cpus)
 
 ## Every populated DIMM of every node from its BMC (read-only)
 memory:
-	@$(foreach id,$(BMC_IDS),$(SCRIPTS)/redfish.sh $(id) memory;)
+	$(call bmc_each,redfish.sh,memory)
 
 ## Power state of every node through its BMC (read-only; proves address and credentials)
 bmc-status:
@@ -384,23 +362,27 @@ bmc-restart:
 	$(call require_confirm,hard restart of $(NODE))
 	$(SCRIPTS)/redfish.sh $(NODE) restart
 
-## Set a one-time boot from virtual CD on NODE=<name>
+## Set a one-time boot from virtual CD on NODE=<name> CONFIRM=yes (its next boot is then from the CD)
 bmc-boot-cd:
 	$(call require_node)
+	$(call require_confirm,the next boot of $(NODE) will be from the virtual CD - with the agent ISO attached that starts the installer)
 	$(SCRIPTS)/redfish.sh $(NODE) boot-cd
 
 ## Show the virtual CD (inserted, image) of every node (read-only)
 bmc-media-status:
-	@rc=0; $(foreach id,$(BMC_IDS),$(SCRIPTS)/redfish.sh $(id) media-status || rc=1;) exit $$rc
+	$(call bmc_each,redfish.sh,media-status)
 
-## Insert ISO_URL as the virtual CD of NODE=<name>
+## Insert ISO_URL as the virtual CD of NODE=<name> CONFIRM=yes
 bmc-media-insert:
 	$(call require_node)
+	$(call require_confirm,this attaches $(ISO_URL) to $(NODE) as its virtual CD)
+	@[ -n "$(ISO_URL)" ] || { echo "❗ISO_URL is not set"; exit 1; }
 	$(SCRIPTS)/redfish.sh $(NODE) insert $(ISO_URL)
 
-## Eject the virtual CD of NODE=<name> (do this once the node has installed to disk)
+## Eject the virtual CD of NODE=<name> CONFIRM=yes (once the node has installed to disk; during an install it breaks it)
 bmc-media-eject:
 	$(call require_node)
+	$(call require_confirm,this detaches the virtual CD of $(NODE) - a node still booting or installing from it will fail)
 	$(SCRIPTS)/redfish.sh $(NODE) eject
 
 ## Boot NODE=<name> from the agent ISO CONFIRM=yes: insert ISO_URL, one-time CD boot, power on (or force restart)
@@ -408,11 +390,7 @@ bmc-boot-iso:
 	$(call require_node)
 	$(call require_confirm,virtual-media boot of $(NODE) from $(ISO_URL) - powers it on or force-restarts it)
 	@[ -n "$(ISO_URL)" ] || { echo "❗ISO_URL is not set"; exit 1; }
-	@# a BMC refuses InsertMedia while an image is attached, without saying so; the host then boots the old ISO
-	@if $(SCRIPTS)/redfish.sh $(NODE) media-status | grep -q 'inserted=true'; then $(SCRIPTS)/redfish.sh $(NODE) eject; fi
-	$(SCRIPTS)/redfish.sh $(NODE) insert $(ISO_URL)
-	$(SCRIPTS)/redfish.sh $(NODE) boot-cd
-	@if $(SCRIPTS)/redfish.sh $(NODE) status | grep -qw On; then $(SCRIPTS)/redfish.sh $(NODE) restart; else $(SCRIPTS)/redfish.sh $(NODE) on; fi
+	@$(SCRIPTS)/redfish.sh $(NODE) boot-iso $(ISO_URL)
 
 #==============================================================================================
 # 6. Two-node with fencing (TOPOLOGY=tnf)
@@ -423,19 +401,19 @@ tnf-status:
 	$(call require_topology,tnf)
 	-oc get nodes -o wide
 	-oc get co etcd kube-apiserver
-	ssh $(SSH_OPTS) core@$(call node_addr,$(firstword $(MASTER_IDS))) 'sudo pcs status --full'
+	$(SCRIPTS)/ssh-node.sh $(firstword $(MASTER_IDS)) 'sudo pcs status --full'
 
 ## Pacemaker fencing (stonith) devices and their configuration (BMC password masked)
 fencing-status:
 	$(call require_topology,tnf)
-	ssh $(SSH_OPTS) core@$(call node_addr,$(firstword $(MASTER_IDS))) 'sudo pcs stonith status; echo; sudo pcs stonith config' | sed -E 's/(password=).*/\1********/'
+	$(SCRIPTS)/ssh-node.sh $(firstword $(MASTER_IDS)) 'sudo pcs stonith status; echo; sudo pcs stonith config' | sed -E 's/(password=).*/\1********/'
 
 ## Fence NODE=<name> from its peer through pacemaker - a real power cycle - CONFIRM=yes
 fencing-test:
 	$(call require_topology,tnf)
 	$(call require_node)
 	$(call require_confirm,pacemaker will power-cycle $(NODE))
-	ssh $(SSH_OPTS) core@$(call node_addr,$(firstword $(filter-out $(call node_id,$(NODE)),$(MASTER_IDS)))) 'sudo pcs stonith fence $($(call node_id,$(NODE))_HOSTNAME) && sudo pcs status'
+	$(SCRIPTS)/ssh-node.sh $(firstword $(filter-out $(call node_id,$(NODE)),$(MASTER_IDS))) 'sudo pcs stonith fence $($(call node_id,$(NODE))_HOSTNAME) && sudo pcs status'
 
 #==============================================================================================
 # 7. Day 2 - local baseline (postinstall/), then hand off to Argo CD
@@ -451,38 +429,32 @@ smoke-test:
 
 ## Install the NMState operator and instance
 nmstate:
-	oc apply -k $(POSTINSTALL_DIR)/10-nmstate/operator
-	$(call wait_for_crd,nmstates.nmstate.io)
-	$(call apply_retry,$(POSTINSTALL_DIR)/10-nmstate/instance)
+	@$(SCRIPTS)/day2-operator.sh nmstate
 
 ## Install storage as selected by STORAGE=lvms|odf|odf-tnf (on BMnn_DATA_DEVICES), nfs-csi (NFS_SERVER, NFS_SHARE) or none
 storage: create-temp-dir
 	@$(SCRIPTS)/day2-storage.sh install
 
-## Wipe every BMnn_DATA_DEVICES disk on its node (signatures, first and last 32 MiB) - CONFIRM=yes
+## Show every BMnn_DATA_DEVICES disk (model, serial, size, contents) and whether storage-wipe would take it; NODE=<name> for one node (read-only)
+storage-wipe-check:
+	@$(SCRIPTS)/day2-storage.sh wipe-check $(NODE)
+
+## Wipe the BMnn_DATA_DEVICES disks (signatures, first and last 32 MiB) - CONFIRM=yes; NODE=<name> for one node; FORCE=yes for disks in use or with LVM/Ceph/RAID signatures
 storage-wipe:
-	$(call require_confirm,this destroys all data on: $(foreach id,$(NODE_IDS),$($(id)_DATA_DEVICES)))
-	@$(SCRIPTS)/day2-storage.sh wipe
+	$(call require_confirm,this destroys all data on: $(foreach id,$(if $(NODE),$(call node_id,$(NODE)),$(NODE_IDS)),$($(id)_DATA_DEVICES)) - look first with make storage-wipe-check)
+	@$(SCRIPTS)/day2-storage.sh wipe $(NODE)
 
 ## Storage health for the selected STORAGE backend
 storage-status:
 	@$(SCRIPTS)/day2-storage.sh status
 
-## Image registry on a PVC (REGISTRY_STORAGE_CLASS, default: the default StorageClass) or, with REGISTRY_STORAGE=s3, in an S3 bucket
+## Image registry on a PVC (REGISTRY_STORAGE_CLASS; default: CephFS when present, else the default StorageClass) or, with REGISTRY_STORAGE=s3, in an S3 bucket
 registry:
 	@$(SCRIPTS)/day2-registry.sh
 
 ## Install OpenShift Virtualization (operator + HyperConverged)
 virt:
-	oc apply -k $(POSTINSTALL_DIR)/40-virt/operator
-	$(call wait_for_crd,hyperconvergeds.hco.kubevirt.io)
-	$(call apply_retry,$(POSTINSTALL_DIR)/40-virt/instance)
-	oc wait hyperconverged/kubevirt-hyperconverged -n openshift-cnv --for condition=Available --timeout=1800s
-	@# ODF adds a virtualization-tuned RBD class once it sees CNV; make it the default for VM disks
-	@case "$(STORAGE)" in odf*) echo "waiting for StorageClass ocs-storagecluster-ceph-rbd-virtualization"; t=0; \
-	  until oc get sc ocs-storagecluster-ceph-rbd-virtualization >/dev/null 2>&1; do \
-	    t=$$((t+10)); [ $$t -le 600 ] || { echo "ℹ not there after 10 min - re-run make virt later"; exit 0; }; sleep 10; done; \
-	  oc annotate sc ocs-storagecluster-ceph-rbd-virtualization --overwrite storageclass.kubevirt.io/is-default-virt-class=true;; esac
+	@$(SCRIPTS)/day2-operator.sh virt
 
 ## htpasswd identity provider from HTPASSWD_FILE (create it with: htpasswd -c -B <file> <user>)
 auth-htpasswd:
@@ -498,22 +470,8 @@ cluster-admins:
 	oc adm groups add-users cluster-admins $(CLUSTER_ADMIN_USERS)
 
 ## OpenShift GitOps, then hand the rest of day 2 to Argo CD: root Application from GITOPS_REPO_URL
-gitops: create-temp-dir
-	oc apply -k $(POSTINSTALL_DIR)/90-gitops/operator
-	$(call wait_for_crd,argocds.argoproj.io)
-	@echo "waiting for ArgoCD openshift-gitops"; t=0; until oc get argocd openshift-gitops -n openshift-gitops >/dev/null 2>&1; do \
-	  t=$$((t+10)); [ $$t -le 900 ] || { echo "❗no ArgoCD openshift-gitops"; exit 1; }; sleep 10; done
-	oc patch argocd openshift-gitops -n openshift-gitops --type merge --patch-file $(POSTINSTALL_DIR)/90-gitops/instance/rbac-patch.yaml
-	oc wait argocd openshift-gitops -n openshift-gitops --for=jsonpath='{.status.phase}'=Available --timeout=600s
-	@if [ "$(GITOPS_CLUSTER_ADMIN)" = yes ]; then oc apply -f $(POSTINSTALL_DIR)/90-gitops/instance/cluster-admin-binding.yaml; fi
-	@if [ -n "$(GITOPS_REPO_KEY_FILE)" ]; then [ -r "$(GITOPS_REPO_KEY_FILE)" ] || { echo "❗GITOPS_REPO_KEY_FILE not readable"; exit 1; }; \
-	  oc create secret generic repo-root -n openshift-gitops --from-literal=type=git --from-literal=url=$(GITOPS_REPO_URL) \
-	    --from-file=sshPrivateKey=$(GITOPS_REPO_KEY_FILE) --dry-run=client -o yaml | oc apply -f - && \
-	  oc label secret repo-root -n openshift-gitops --overwrite argocd.argoproj.io/secret-type=repository; fi
-	@if [ -n "$(GITOPS_REPO_URL)" ]; then $(SCRIPTS)/render.sh $(POSTINSTALL_DIR)/90-gitops/root-app.yaml.tpl | oc apply -f - && \
-	  echo "✓ root Application '$(CLUSTER_NAME)-root' -> $(GITOPS_REPO_URL) $(GITOPS_REPO_PATH) @ $(GITOPS_REPO_REVISION)"; \
-	else echo "ℹ GITOPS_REPO_URL is not set: Argo CD is installed, no root Application created"; fi
-	@echo "Argo CD: https://$$(oc get route openshift-gitops-server -n openshift-gitops -o jsonpath='{.spec.host}')"
+gitops:
+	@$(SCRIPTS)/day2-operator.sh gitops
 
 #-- OVS balance-slb (NET_LAYOUT=slb-vlan) ------------------------------------------------------
 
@@ -525,9 +483,7 @@ slb-machineconfig: create-temp-dir
 slb-pivot: slb-machineconfig
 	$(call require_confirm,this replaces the node uplink configuration and reboots every node one at a time; the switch ports must NOT be in a LAG)
 	oc apply -f $(TMP_DIR)/slb/
-	@echo "waiting for the MachineConfigPools to pick the files up"; sleep 30
-	oc wait mcp --all --for=condition=Updated --timeout=45m
-	@$(SCRIPTS)/slb-rollout.sh
+	@$(SCRIPTS)/slb-rollout.sh --wait-mcp
 	@echo "▶ make slb-check"
 
 ## Reboot (drain, reboot, verify, uncordon) every slb-vlan node that is not on balance-slb yet; resumes an interrupted slb-pivot - CONFIRM=yes
@@ -537,11 +493,7 @@ slb-rollout:
 
 ## Verify on every node that both bond members are real NICs and br-ex carries the node address
 slb-check:
-	@rc=0; for n in $$(oc get nodes -o name); do echo "== $$n"; \
-	  oc debug -q $$n -- chroot /host bash -c 'ovs-appctl bond/show ovs-bond | grep -E "^(bond_mode|member|  may_enable)"; \
-	    for m in $$(ovs-vsctl list-ifaces br-phy | grep -v ^patch); do [ -e /sys/class/net/$$m/device ] && echo "✓ $$m is a physical NIC" || { echo "❗$$m is NOT a physical NIC (OVS made it up)"; exit 1; }; done; \
-	    for m in br-ex $$(ovs-vsctl list-ifaces br-phy | grep -v ^patch); do [ "$$(cat /sys/class/net/$$m/mtu)" = "$(or $(MACHINE_MTU),1500)" ] && echo "✓ $$m MTU $(or $(MACHINE_MTU),1500)" || { echo "❗$$m MTU is $$(cat /sys/class/net/$$m/mtu), expected $(or $(MACHINE_MTU),1500)"; exit 1; }; done; \
-	    ip -4 -br addr show br-ex' || rc=1; done; exit $$rc
+	@$(SCRIPTS)/slb-check.sh
 
 #-- Disconnected -------------------------------------------------------------------------------
 
@@ -576,8 +528,10 @@ update-pull-secret: create-temp-dir
 generate-password:
 	openssl passwd -6
 
-## Remove tmp/<cluster> (rendered configs). ocp/ is kept: it holds the kubeconfig
+## Remove tmp/<cluster> (rendered configs). ocp/, tmp/mirror and tmp/rhcos are kept
 clean:
+	@[ -n "$(CLUSTER_NAME)" ] || { echo "❗CLUSTER_NAME is not set (no $(ENVFILE)?) - nothing removed"; exit 1; }
+	@case "$(TMP_DIR)" in $(ROOT)/tmp/?*) ;; *) echo "❗TMP_DIR=$(TMP_DIR) is outside $(ROOT)/tmp/ - remove it yourself"; exit 1;; esac
 	rm -rf $(TMP_DIR)
 
 ## This help screen

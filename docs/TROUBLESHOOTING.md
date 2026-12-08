@@ -53,6 +53,15 @@ device, then insert again. Publishing under a new file name (`ISO_URL`) for each
 Some BMCs reject boot settings while the host is in POST. Power the host off, set the override,
 power on. Some also reject `BootSourceOverrideMode`; leave `BOOT_MODE` unset.
 
+**Every `make bmc-*` or `make discover` fails with "the BMC's certificate was not accepted"**
+BMC certificates are verified by default and a BMC ships with a self-signed one. Set
+`BMC_CERT_VERIFICATION=Disabled` in the env file (the same setting the fencing credentials get),
+or point `BMC_CA_FILE` at the CA that signed the BMC's certificate.
+
+**`redfish: BMnn_VMEDIA is not set`**
+The virtual-media targets need the BMC's virtual CD resource and do not guess it.
+`make discover NODE=<name>` prints the line to add.
+
 **The BMC cannot mount the image**
 From the BMC's point of view: is `ISO_URL` reachable (routing, firewall, name resolution - use an
 IP address), is it plain HTTP or a certificate the BMC accepts, does the server support range
@@ -124,7 +133,9 @@ Almost always DNS (`make dns-check`), time, or a VIP that is already in use on t
 (`arping` it before installing).
 
 **Nodes stay `NotReady` after install-complete, or a node added later never joins**
-Pending certificate requests: `make csr`.
+Pending certificate requests: `make csr`. It approves the kubelet requests of the hosts in the
+env file and lists anything else that is pending; if a node's name differs from its
+`BMnn_HOSTNAME`, approve that one by hand (`oc adm certificate approve <name>`).
 
 **`wait-for install-complete` times out with operators still progressing**
 Often just slow hardware. `make status` and wait; the command can be re-run and resumes.
@@ -192,8 +203,8 @@ Expected with balance-slb. Make sure the switch does not err-disable the ports b
 
 **StorageCluster stays `Progressing`, no OSD pods**
 Nodes not labelled `cluster.ocs.openshift.io/openshift-storage` (the script labels them; a
-hand-applied StorageCluster does not), or the disks are not empty (`make storage-wipe` needs the
-StorageCluster deleted first), or `ODF_OSD_SIZE` is larger than the devices.
+hand-applied StorageCluster does not), or the disks are not empty (`make storage-wipe-check` shows what is on them; `make storage-wipe` needs the
+StorageCluster deleted first, and `FORCE=yes` for old Ceph or LVM signatures), or `ODF_OSD_SIZE` is larger than the devices.
 
 **Fewer `localblock` PVs than disks**
 A device path is wrong or the disk has a filesystem signature. Check the diskmaker pods in

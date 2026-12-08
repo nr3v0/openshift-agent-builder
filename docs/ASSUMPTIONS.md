@@ -58,6 +58,21 @@ Verified while building this repository, without hardware:
   rendezvous address not a master, mirror missing from the pull secret);
 - `make clients` downloads the 5.0 tools.
 
+Run from this repository on real hardware (a Dell 14G with iDRAC 9 and an HPE ProLiant Gen10 with
+iLO 5, each with two 10 Gb ports in an LACP port-channel carrying a tagged machine VLAN at MTU 9000):
+
+- `make discover`: MAC addresses, drives and the virtual CD on both, with the gaps listed in
+  DISCOVERY.md ("Seen on real hardware");
+- `make discover-live`, all four steps through the BMC: ISO build and publish, virtual-media boot,
+  static network by MAC on `bond-lacp-vlan`, collection, eject and power-off. LLDP neighbours,
+  LACP partner (existing bond and the temporary probe bond on idle ports), tagged VLANs seen, and
+  the LACP / VLAN / gateway / MTU / DNS / time checks all reported correctly. About 5 to 8 minutes
+  per machine, most of it POST;
+- not covered by that run: other layouts, a switch without LACP, LLDP VLAN lists (that switch
+  sends none), `PROBE_VLANS`, IPMI, and BMCs other than those two. Expect to adjust `BMnn_VMEDIA`,
+  and possibly `BOOT_MODE`. Those cases were run only against a KVM guest with a simulated switch
+  and a mock Redfish service.
+
 Carried over from clusters built with the predecessors of this builder, but **not re-run from this
 repository**:
 
@@ -75,15 +90,6 @@ Not tested at all, written from the documentation:
 - `make mirror` / `make mirror-apply` against a real registry; the operator list in
   `templates/mirror/imageset-config.yaml.tpl` comes from a 4.x mirror and package names may have
   changed in 5.0;
-- `make discover-live` on real hardware and through a BMC. The ISO build, the static network by
-  MAC (single NIC, bond, VLAN), the collection and the prompts were run against a KVM guest
-  booted from the generated ISO; the BMC boot and power-off steps reuse the Redfish targets and
-  were not run; LLDP, LACP and VLAN detection were tested against a simulated switch (crafted
-  frames into the guest's NICs), not a real one;
-- `make discover` against real hardware. It was tested against a mock Redfish service modelled
-  on iDRAC 9 and iLO 5 responses (including Smart Array and `BaseNetworkAdapters`); the IPMI path
-  only as far as its error handling;
-- BMCs other than the two above. Expect to adjust `BMnn_VMEDIA`, and possibly `BOOT_MODE`.
 
 Treat the first install from a fresh clone as the test it is: `make validate-manifests`, read the
 rendered configs, and keep a console on the first node.

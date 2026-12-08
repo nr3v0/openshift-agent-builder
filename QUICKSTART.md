@@ -14,7 +14,8 @@ You need:
 - a Linux workstation on a network that can reach that machine;
 - DNS records, all pointing at the node's address for a single-node cluster:
   `api.<cluster>.<domain>`, `api-int.<cluster>.<domain>`, `*.apps.<cluster>.<domain>`, and
-  `<hostname>.<cluster>.<domain>` with a matching PTR;
+  `<hostname>.<cluster>.<domain>` with a matching PTR (the node record is recommended, not
+  required: `make dns-check` only warns about it);
 - a pull secret saved to a file, and an SSH key pair.
 
 ## 1. Clone and initialise

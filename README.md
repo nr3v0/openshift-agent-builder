@@ -36,8 +36,9 @@ adding nodes to an existing cluster. See [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.
   `coreos-installer` only for `make iso-password` and `make discover-live`.
 - `make clients` downloads the rest into `bin/`: `openshift-install`, `oc`, `butane`, `yq`.
 - A pull secret from <https://console.redhat.com/openshift/install/pull-secret> and an SSH key pair.
-- DNS records for `api`, `api-int`, `*.apps` and every node, and unused addresses for the two VIPs
-  (not for single node). `make dns-check` verifies them.
+- DNS records for `api`, `api-int` and `*.apps` (required), ideally also for every node, and unused
+  addresses for the two VIPs (not for single node). `make dns-check` verifies them; missing node
+  records are a warning, not a failure.
 - Somewhere the machines can boot the ISO from: a web server the BMCs can reach, a PXE server, or
   a USB stick.
 
@@ -124,5 +125,5 @@ your per-cluster clone.
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE). Third-party files are listed in [NOTICE](NOTICE). Provided as is, without warranty: several targets
+Copyright 2026 The openshift-agent-builder authors. Apache License 2.0, see [LICENSE](LICENSE). Third-party files are listed in [NOTICE](NOTICE). Provided as is, without warranty: several targets
 power-cycle machines and wipe disks, and what they act on is whatever your `cluster.env` names.

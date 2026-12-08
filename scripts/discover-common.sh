@@ -29,8 +29,8 @@ else say "  (none reported)"; fi
 if grep -q '^volume' "$work/disks.tsv"; then
   say ""
   say "ℹ A RAID controller presents volumes. The operating system sees a volume, not the drives in"
-  say "  it: pick the volume, and identify it by WWN. Drives in HBA / pass-through mode are seen as"
-  say "  themselves."
+  say "  it: pick the volume, and identify it by WWN. Drives in HBA / pass-through (non-RAID) mode are"
+  say "  seen as themselves: pick the drive, and identify it by serial."
 fi
 [ -z "$list" ] || return 0
 

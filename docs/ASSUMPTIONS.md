@@ -73,18 +73,33 @@ iLO 5, each with two 10 Gb ports in an LACP port-channel carrying a tagged machi
   and possibly `BOOT_MODE`. Those cases were run only against a KVM guest with a simulated switch
   and a mock Redfish service.
 
+A full install from a clone of this repository: a three-node compact cluster on OpenShift 5.0.1,
+small machines with one onboard and one USB network port each, machine VLAN tagged, MTU 9000:
+
+- ISO build and publish, boot from the published ISO as virtual media on a KVM-over-IP device
+  (boot entry picked by hand, not by `make bmc-boot-iso`), `make wait` to install-complete, on the `slb-vlan` layout with `NIC_TSO_SG_OFF` set for one port;
+- the balance-slb pivot as a day-2 MachineConfig (`make slb-pivot`, rolling reboot of all three
+  nodes), then `make nic-check` and `make slb-check`;
+- `make day2` with `STORAGE=nfs-csi` (the vendored driver with the Red Hat images) and the registry
+  on an RWX volume from it; `make smoke-test` (volume write and read, registry push and pull);
+- `make dns-check` with a load balancer in front of the VIPs and node names in another domain.
+
+Redfish power and virtual media on Dell iDRAC 9 and HPE iLO 5 were exercised from this repository
+by the discovery runs above (insert, boot once from the virtual CD, eject, power off), not by an
+install.
+
 Carried over from clusters built with the predecessors of this builder, but **not re-run from this
 repository**:
 
 - ISO boot and a full install for single-node and two-node with fencing;
-- Redfish power and virtual media against Dell iDRAC9 and HPE iLO 5;
-- the two-node ODF flow (static PVs, DRBD, StorageCluster), LVMS, the registry move;
-- the balance-slb pivot as a day-2 MachineConfig.
+- the two-node ODF flow (static PVs, DRBD, StorageCluster), LVMS.
 
 Not tested at all, written from the documentation:
 
 - two-node with arbiter beyond config validation;
 - `SLB_PIVOT=day0` (documented as an install-time manifest, not tried here);
+- `NIC_UNUSED`, the reboot path of `make slb-rollout`, and `NIC_TSO_SG_OFF` at MTU 1500;
+- `REGISTRY_STORAGE=s3` against a store that accepts registry pushes;
 - `STORAGE=odf` through this script (Local Storage `LocalVolume` then StorageCluster);
 - PXE boot end to end; `make iso-password` against a 5.0 ISO;
 - `make mirror` / `make mirror-apply` against a real registry; the operator list in

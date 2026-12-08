@@ -64,7 +64,7 @@ What the fixes were tested with, and what they were not, is in
 | Q2 | bug | Makefile | no `.NOTPARALLEL`; `-j` breaks prerequisite order (ISO can be built without day-0 manifests) | checked | fixed (.NOTPARALLEL) |
 | Q3 | bug | `render-install-config.sh:104-108` | explicit `INSTALL_CONFIG_PATCH` that is unreadable is silently skipped | checked | fixed |
 | Q4 | bug? | `postinstall/**/subscription.yaml` | `source: redhat-operators` hard-coded; after `mirror-apply` the catalog may have another name (unverified) | reported | open |
-| Q5 | bug | `templates/mirror/imageset-config.yaml.tpl:12,15` | exact `RELEASE_VERSION` (5.0.1) gives channel `stable-5.0.1` and catalog tag `v5.0.1` | checked | open |
+| Q5 | bug | `templates/mirror/imageset-config.yaml.tpl:12,15` | exact `RELEASE_VERSION` (5.0.1) gives channel `stable-5.0.1` and catalog tag `v5.0.1` | checked | fixed (after the review PR): the template uses `RELEASE_MINOR`; an exact version is pinned with `minVersion` / `maxVersion`. Rendered output checked; not run through `oc-mirror` (T10) |
 | Q6 | bug | `render-agent-config.sh:44-47`, `gen-slb-machineconfig.sh:43-45` | `NIC_TSO_SG_OFF` name matching no interface is silent | reported | open |
 | Q7 | bug? | `dns-check.sh:36,38` | unreachable DNS server may end the script with no message | not reproduced | open (not reproduced) |
 | Q8 | bug | Makefile:254, `discover-live.sh:166` | `curl -w '%header{}'` needs curl >= 7.84 (RHEL 9 has 7.76; unverified from memory) | reported | fixed; confirmed in a RHEL 9.9 container: curl 7.76.1 prints `%header{content-length}` literally |

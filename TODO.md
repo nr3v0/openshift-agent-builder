@@ -10,7 +10,6 @@ where each has its detail; T items are tests that have not been run.
 | S4 | `oc-mirror`, `butane` and `yq` are downloaded without a checksum; `yq` and `butane` are "latest"; the `coreos-installer` image is an unpinned tag | verify `oc-mirror` against the sum file already fetched; pin the others |
 | S12 | the vendored NFS CSI manifests name upstream images by tag | decision pending: pin by digest in the manifests |
 | Q4 | day-2 Subscriptions name the `redhat-operators` catalog; after `make mirror-apply` the mirrored catalog may have another name | unverified; needs a disconnected test |
-| Q5 | an exact `RELEASE_VERSION` such as 5.0.1 makes the mirror config ask for channel `stable-5.0.1` and catalog tag `v5.0.1` | confirmed bug; use `5.0` for mirroring until fixed |
 | Q6 | a `NIC_TSO_SG_OFF` name that matches no interface is ignored without a warning | names must be the agent-config interface names (`BMnn_NIC_1` / `_NIC_2`) |
 | Q7 | `make dns-check` may end without a message when the DNS server is unreachable | not reproduced |
 
@@ -28,7 +27,7 @@ where each has its detail; T items are tests that have not been run.
 | T7 | `NIC_UNUSED`; `NIC_TSO_SG_OFF` at MTU 1500 | hardware with spare ports; a cluster at MTU 1500 |
 | T8 | two-node with arbiter beyond config validation; `SLB_PIVOT=day0`; `STORAGE=odf` | an install |
 | T9 | PXE boot end to end; `make iso-password` against a 5.0 ISO | a test machine |
-| T10 | `make mirror` / `make mirror-apply`; `REGISTRY_STORAGE=s3` | a mirror registry; an S3 store that accepts registry pushes |
+| T10 | `make mirror` / `make mirror-apply`, including an exact `RELEASE_VERSION` (the `minVersion` / `maxVersion` pin from Q5); `REGISTRY_STORAGE=s3` | a mirror registry; an S3 store that accepts registry pushes |
 | T11 | discovery cases seen only in simulation: other layouts, a switch without LACP, `PROBE_VLANS`, IPMI, other BMC types | other hardware |
 | T12 | single-node and two-node-with-fencing installs, two-node ODF and LVMS, re-run from this repository | hardware |
 

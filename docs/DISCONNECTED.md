@@ -46,7 +46,8 @@ make mirror-config          # renders tmp/<cluster>/imageset-config.yaml - read 
 make mirror                 # oc-mirror --v2 to docker://MIRROR_REGISTRY
 ```
 
-`templates/mirror/imageset-config.yaml.tpl` mirrors the release channel for `RELEASE_VERSION` and
+`templates/mirror/imageset-config.yaml.tpl` mirrors the release channel for `RELEASE_VERSION`
+(`stable-5.0` for both `5.0` and `5.0.1`; the operator catalog is `v5.0` either way) and
 the operators the local day-2 baseline can install. **Add every operator your GitOps repository
 installs.** Trim what you do not use; ODF alone is a large share of the volume.
 
@@ -89,7 +90,8 @@ PXE a web server holding the rootfs (`BOOT_ARTIFACTS_BASE_URL`).
 - **The release in the mirror must be the release the installer embeds.** Mirroring `stable-5.0`
   today and installing with an `openshift-install` downloaded next month can mean a release that
   is not in the mirror. Pin `RELEASE_VERSION=5.0.x` for disconnected work and download the clients
-  once.
+  once: with an exact version `make mirror-config` writes `minVersion` and `maxVersion` into the
+  channel, so that one release is what gets mirrored.
 - **oc-mirror's cache is large and lives in your home directory by default.** Use `--cache-dir` on
   a filesystem with room if the default fills up; the workspace (`MIRROR_WORKSPACE`, default
   `tmp/mirror`) holds the metadata you need to keep for incremental runs and for

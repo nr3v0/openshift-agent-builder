@@ -42,6 +42,10 @@ TMP_DIR ?= $(ROOT)/tmp/$(CLUSTER_NAME)
 ISO_ARCH := $(if $(filter arm64,$(ARCHITECTURE)),aarch64,$(if $(filter amd64,$(ARCHITECTURE)),x86_64,$(ARCHITECTURE)))
 AGENT_IMAGE := $(OCP_DIR)/agent.$(ISO_ARCH).iso
 ISO_NAME ?= $(CLUSTER_NAME)-agent.$(ISO_ARCH).iso
+# RELEASE_VERSION is 5.0 or an exact 5.0.1. Channels and catalog tags only exist per minor, so the
+# mirror config uses RELEASE_MINOR and pins an exact version with minVersion / maxVersion.
+RELEASE_MINOR := $(shell echo '$(RELEASE_VERSION)' | cut -d. -f1,2)
+RELEASE_PIN := $(if $(filter-out $(RELEASE_MINOR),$(RELEASE_VERSION)),$(RELEASE_VERSION))
 CLUSTER_DOMAIN := $(CLUSTER_NAME).$(BASE_DOMAIN)
 NODE_DOMAIN ?= $(CLUSTER_DOMAIN)
 
@@ -504,7 +508,9 @@ slb-check:
 
 ## Render the oc-mirror ImageSetConfiguration into tmp/ for review
 mirror-config: create-temp-dir
-	@$(SCRIPTS)/render.sh $(TEMPLATE_DIR)/mirror/imageset-config.yaml.tpl > $(TMP_DIR)/imageset-config.yaml && echo "✓ $(TMP_DIR)/imageset-config.yaml"
+	@$(SCRIPTS)/render.sh $(TEMPLATE_DIR)/mirror/imageset-config.yaml.tpl > $(TMP_DIR)/imageset-config.yaml
+	@[ -z "$(RELEASE_PIN)" ] || yq -i '(.mirror.platform.channels[] | select(.type == "ocp")) |= (.minVersion = strenv(RELEASE_PIN) | .maxVersion = strenv(RELEASE_PIN))' $(TMP_DIR)/imageset-config.yaml
+	@echo "✓ $(TMP_DIR)/imageset-config.yaml ($(RELEASE_CHANNEL)-$(RELEASE_MINOR), $(if $(RELEASE_PIN),release $(RELEASE_PIN) only,the newest release of the channel on the day of the run; an exact RELEASE_VERSION such as $(RELEASE_MINOR).1 pins one))"
 
 ## Mirror the release and operators to MIRROR_REGISTRY with oc-mirror v2 (run where the internet is reachable)
 mirror: mirror-config

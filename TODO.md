@@ -8,7 +8,6 @@ where each has its detail; T items are tests that have not been run.
 | ID | Item | Note |
 |---|---|---|
 | S4 | `oc-mirror`, `butane` and `yq` are downloaded without a checksum; `yq` and `butane` are "latest"; the `coreos-installer` image is an unpinned tag | verify `oc-mirror` against the sum file already fetched; pin the others |
-| S8 | ssh host keys of cluster nodes are not checked | decision pending: a per-cluster known-hosts file |
 | S12 | the vendored NFS CSI manifests name upstream images by tag | decision pending: pin by digest in the manifests |
 | Q4 | day-2 Subscriptions name the `redhat-operators` catalog; after `make mirror-apply` the mirrored catalog may have another name | unverified; needs a disconnected test |
 | Q5 | an exact `RELEASE_VERSION` such as 5.0.1 makes the mirror config ask for channel `stable-5.0.1` and catalog tag `v5.0.1` | confirmed bug; use `5.0` for mirroring until fixed |
@@ -25,6 +24,7 @@ where each has its detail; T items are tests that have not been run.
 | T4 | `make storage-wipe` and `storage-wipe-check` with the in-use checks | a cluster with spare disks |
 | T5 | `make csr` | a cluster with pending node CSRs |
 | T6 | `make nmstate`, `virt`, `gitops` since they moved into `scripts/day2-operator.sh` | a cluster |
+| T13 | ssh host key checking against real nodes: `make wait` creating `ocp/known_hosts`, and `make ssh-pin NODE=x` after a single-node reinstall (tested against a local ssh server only) | a cluster |
 | T7 | `NIC_UNUSED`; `NIC_TSO_SG_OFF` at MTU 1500 | hardware with spare ports; a cluster at MTU 1500 |
 | T8 | two-node with arbiter beyond config validation; `SLB_PIVOT=day0`; `STORAGE=odf` | an install |
 | T9 | PXE boot end to end; `make iso-password` against a 5.0 ISO | a test machine |

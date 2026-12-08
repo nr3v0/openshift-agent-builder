@@ -26,6 +26,9 @@ For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behin
 - **BMC certificates** are verified unless `BMC_CERT_VERIFICATION=Disabled`; give a private CA in
   `BMC_CA_FILE`. Every virtual-media target needs `BMnn_VMEDIA` (`make discover` prints it).
 - **Nothing is cached.** Configs are re-rendered and the ISO rebuilt on every run.
+- **ssh host keys** of the nodes are checked once the install is complete, against
+  `ocp/known_hosts` (a key is recorded at the first connection). Before that, and for the
+  discovery live ISO, they are not: those systems get a new key at every boot.
 - **`KUBECONFIG`** is pinned to `ocp/auth/kubeconfig`; the one in your shell is ignored.
 
 ### Command-line variables
@@ -141,6 +144,7 @@ make wait                                    # bootstrap-complete, then install-
 | `make wait` | waits for both milestones and prints the console URL and where the password is; then removes the published ISO (`KEEP_ISO=yes` keeps it) |
 | `make agent-logs` | follows the installer services on the rendezvous host over ssh; works before an API exists |
 | `make ssh NODE=x` | ssh to the node as `core` |
+| `make ssh-pin` | start checking the nodes' ssh host keys (`make wait` does this after install-complete): each node's key is recorded in `ocp/known_hosts` at its first connection and a different key later is refused. `NODE=x` forgets that node's key, for a node that was reinstalled or replaced |
 | `make status` | cluster version, nodes, machine config pools, unhealthy cluster operators |
 | `make csr` | approves the pending kubelet CSRs of this cluster's hosts, twice (serving CSRs appear after client CSRs); any other pending request is listed and left alone |
 | `make bmc-media-eject NODE=x CONFIRM=yes` | eject the virtual CD once the node has installed to disk |

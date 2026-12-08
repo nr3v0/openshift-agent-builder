@@ -62,6 +62,12 @@ or point `BMC_CA_FILE` at the CA that signed the BMC's certificate.
 The virtual-media targets need the BMC's virtual CD resource and do not guess it.
 `make discover NODE=<name>` prints the line to add.
 
+**ssh to a node fails with `REMOTE HOST IDENTIFICATION HAS CHANGED`**
+The node answers with another host key than the one recorded in `ocp/known_hosts`. Expected
+after you reinstalled or replaced that one node, or booted it from the discovery ISO:
+`make ssh-pin NODE=<name>` forgets the old key. Not expected otherwise: find out what is
+answering on that address before you forget anything.
+
 **The BMC cannot mount the image**
 From the BMC's point of view: is `ISO_URL` reachable (routing, firewall, name resolution - use an
 IP address), is it plain HTTP or a certificate the BMC accepts, does the server support range

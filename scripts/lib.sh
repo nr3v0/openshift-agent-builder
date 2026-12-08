@@ -117,14 +117,36 @@ curl_user() {
 }
 
 #---- ssh to a node ---------------------------------------------------------------------------------
-# node_ssh <address> [ssh options and command] - as core, with SSH_PRIVATE_KEY_FILE when set. Host
-# keys are not checked: a node gets a new key with every reinstall and every boot of a live ISO.
+# node_ssh <address> [command] - as core, with SSH_PRIVATE_KEY_FILE when set.
+#
+# Host keys: a node has one key while it runs the agent or discovery ISO and another once it is
+# installed, so nothing can be pinned before the install is done. From then on it can:
+#   - while <ocp>/known_hosts does not exist, host keys are not checked;
+#   - `make wait` creates it after install-complete (`make ssh-pin` does so by hand). From then on
+#     each node's key is recorded at the first connection and a different key later is refused.
+# The file lives in ocp/, which is moved aside when a new ISO is built, so a reinstall starts clean.
+known_hosts_file() { echo "${SSH_KNOWN_HOSTS:-${OCP_DIR:-$ROOT/ocp}/known_hosts}"; }
 node_ssh() {
-  local a="$1"; shift
-  local o=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10
+  local a="$1" kh; shift
+  local o=(-o LogLevel=ERROR -o ConnectTimeout=10
            -o ServerAliveInterval=15 -o ServerAliveCountMax=3)   # a dead connection ends after 45 s instead of hanging
+  kh=$(known_hosts_file)
+  if [ -f "$kh" ]; then o+=(-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$kh")
+  else o+=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null); fi
   [ -z "${SSH_PRIVATE_KEY_FILE:-}" ] || o+=(-i "$SSH_PRIVATE_KEY_FILE")
   ssh "${o[@]}" "core@$a" "$@"
+}
+# ssh_pin [BMnn] - start checking host keys (create the file), or forget one node's key so that
+# its next connection records a new one (a node that was reinstalled or replaced)
+ssh_pin() {
+  local kh; kh=$(known_hosts_file)
+  mkdir -p "$(dirname "$kh")"; [ -f "$kh" ] || { : > "$kh"; chmod 600 "$kh"; }
+  if [ -n "${1:-}" ]; then
+    ssh-keygen -q -R "$(host_addr "$1")" -f "$kh" >/dev/null 2>&1 || true; rm -f "$kh.old"
+    say "✓ $(hv "$1" HOSTNAME): host key forgotten; the next connection records the current one"
+  else
+    say "✓ node host keys are checked from now on ($kh: $(grep -c . "$kh" || true) recorded; each node's key is recorded at its first connection)"
+  fi
 }
 
 #---- BMC transport ---------------------------------------------------------------------------------

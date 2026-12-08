@@ -30,6 +30,8 @@ Fixes that change behaviour for an existing clone:
   signatures (S6).
 - With `STORAGE=odf-tnf`, `make storage` needs `CONFIRM=yes` (or `DRBD_SETUP_SHA256`) before it
   runs the operator's DRBD setup script on the workstation (S3).
+- After install-complete, ssh to a node refuses a host key that differs from the one recorded in
+  `ocp/known_hosts`; `make ssh-pin NODE=x` after reinstalling a single node (S8).
 - A `TMP_DIR` inherited from the shell environment is ignored (S11).
 - `make inventory` output comes from the discovery collector and looks different (Q17).
 
@@ -47,7 +49,7 @@ What the fixes were tested with, and what they were not, is in
 | S5 | med | Makefile `bmc-boot-cd`, `bmc-media-insert`, `bmc-media-eject`, `bmc-on` | no `CONFIRM=yes`; armed CD boot makes the next reboot start the installer | require CONFIRM on the first three | checked | fixed: CONFIRM=yes on bmc-boot-cd, bmc-media-insert, bmc-media-eject (bmc-on left unguarded, documented) |
 | S6 | med | `storage-wipe`, `wipe-disk.sh` | no NODE scope; in-use check misses raw-consumed disks | NODE=, show model/serial, refuse holders/signatures | reported | fixed: NODE=, `storage-wipe-check`, host mount table, FORCE=yes for in-use / signature disks |
 | S7 | low | Makefile:220 | `ocp/` mode 755 | chmod 700 | reported | fixed |
-| S8 | low | Makefile:52 | ssh host key checking off for cluster nodes too | per-cluster known_hosts, accept-new | checked | open: decision pending. Keeping a per-cluster known-hosts file (accept a key the first time, complain when it changes) would close it; the live ISO would stay unchecked |
+| S8 | low | Makefile:52 | ssh host key checking off for cluster nodes too | per-cluster known_hosts, accept-new | checked | fixed: `ocp/known_hosts`, created by `make wait` or `make ssh-pin`; keys recorded at first connection, a changed key refused; `make ssh-pin NODE=x` forgets one. Not checked: before install-complete, and the discovery live ISO |
 | S9 | low | Makefile include; NODE=; `discover-common.sh:116-137` | env file is code; values and NODE unvalidated; BMC-reported strings written unescaped | strict validation, restrict characters, document | reported | fixed: validate.sh shapes, make-level NODE check, discovery output sanitised, documented |
 | S10 | low | `check-config.sh:22-23` | placeholder check echoes matching lines (a password with `${`). Same as Q13. | line numbers only / strip secret fields | checked | fixed: secret fields stripped before the placeholder check |
 | S11 | low | Makefile:41, 581 | `TMP_DIR` from environment reaches `rm -rf`; no env file -> `clean` removes all of `tmp/`. Same as Q11. | guard clean | checked | fixed: env TMP_DIR ignored, clean guarded |

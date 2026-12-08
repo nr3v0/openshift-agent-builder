@@ -144,6 +144,17 @@ exactly one host of the file, checked before any recipe runs; and hardware disco
 a BMC or a disk reports down to the characters such values really have before writing the block
 you paste.
 
+## ssh host keys are checked once there is something to check
+
+A node has one host key while it runs the agent ISO and another once it is installed, so during
+the install there is no key worth remembering and checking is off. After install-complete,
+`make wait` creates `ocp/known_hosts`; from then on the scripts record each node's key at the
+first connection and refuse a different one. Those scripts act on what a node tells them
+(`slb-rollout` decides to uncordon, discovery writes disk names), so the answer should come from
+the node. The file sits in `ocp/` because that directory already is "this installation": building
+a new ISO moves it aside, and the reinstalled cluster starts with no recorded keys. The first
+connection is still taken on trust, and the discovery live ISO is never checked.
+
 ## Day 2 is a baseline, then a hand-off
 
 `postinstall/` contains only what is needed before a GitOps controller can sensibly take over

@@ -23,7 +23,7 @@
 # pool has taken a 10-br-ex-* MachineConfig into its rendered config and every pool has finished
 # rolling that config out, so the files are on the nodes before any of them is rebooted.
 #
-#   SSH_PRIVATE_KEY_FILE key for user core
+#   SSH_PRIVATE_KEY_FILE key for user core (host keys: see node_ssh in lib.sh)
 #   NODE_DOMAIN          for hosts without BMnn_IP
 #   SLB_REBOOT_TIMEOUT   seconds to wait for a rebooted node to be Ready (default 900)
 #   SLB_DRAIN_FORCE      yes = reboot a node even when its drain did not finish

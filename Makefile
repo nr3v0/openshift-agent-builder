@@ -100,7 +100,7 @@ unexport DISCOVER_ANSWERS newline require_confirm require_node require_topology 
 .PHONY: default help showconfig init validate clients dns-check configs install-config.yaml agent-config.yaml \
 	check-config validate-manifests create-temp-dir backup-ocp-folder replace-ocp-folder prepare day0-manifests \
 	agent-image publish-iso unpublish-iso iso-password agent-pxe install wait wait-for-bootstrap wait-for-install-complete \
-	status agent-logs ssh csr discover discover-live discover-live-iso discover-live-boot discover-live-gather discover-live-finish discover-live-confirm inventory cpus memory bmc-status bmc-on bmc-off bmc-restart bmc-boot-cd \
+	status agent-logs ssh ssh-pin csr discover discover-live discover-live-iso discover-live-boot discover-live-gather discover-live-finish discover-live-confirm inventory cpus memory bmc-status bmc-on bmc-off bmc-restart bmc-boot-cd \
 	bmc-media-status bmc-media-insert bmc-media-eject bmc-boot-iso tnf-status fencing-status fencing-test \
 	day2 nmstate storage storage-wipe-check storage-wipe storage-status registry virt auth-htpasswd cluster-admins gitops \
 	slb-machineconfig slb-pivot slb-rollout slb-check mtu-check nic-check smoke-test mirror-config mirror mirror-apply update-pull-secret \
@@ -255,6 +255,7 @@ install: validate dns-check agent-image publish-iso
 wait: wait-for-bootstrap wait-for-install-complete
 	@if [ "$(KEEP_ISO)" = yes ]; then echo "ℹ KEEP_ISO=yes: the published ISO stays (it holds the pull secret; make unpublish-iso)"; \
 	else $(SCRIPTS)/publish-iso.sh unpublish $(ISO_NAME); fi
+	@$(SCRIPTS)/ssh-node.sh --pin
 	@echo "▶ eject the virtual media (make bmc-media-eject NODE=<name> CONFIRM=yes), then: make day2"
 
 wait-for-bootstrap:
@@ -271,6 +272,10 @@ agent-logs:
 ssh:
 	$(call require_node)
 	$(SCRIPTS)/ssh-node.sh $(NODE)
+
+## Check node ssh host keys from now on (make wait does this); with NODE=<name>, forget that node's key after a reinstall or replacement
+ssh-pin:
+	@$(SCRIPTS)/ssh-node.sh --pin $(NODE)
 
 ## Cluster version, nodes, machine config pools and any cluster operator that is not healthy
 status:

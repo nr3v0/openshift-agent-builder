@@ -10,7 +10,8 @@
 # nothing changes until something else reboots the node. This script closes that gap and is a no-op
 # for a node that already runs br-phy.
 #
-# Per node, one at a time: wait until the cluster is settled, drain, reboot, wait for Ready, check
+# Per node, one at a time: wait until the cluster is settled (and, when the cluster runs Ceph, until
+# Ceph reports no placement-group, OSD or monitor problem - see ceph_settled in lib.sh), drain, reboot, wait for Ready, check
 # that br-phy exists and both bond members are physical NICs, uncordon. It stops at the first node
 # that does not come back right and leaves that node cordoned, so the rest of the cluster stays as it is.
 #
@@ -27,6 +28,8 @@
 #   NODE_DOMAIN          for hosts without BMnn_IP
 #   SLB_REBOOT_TIMEOUT   seconds to wait for a rebooted node to be Ready (default 900)
 #   SLB_DRAIN_FORCE      yes = reboot a node even when its drain did not finish
+#   SLB_CEPH_TIMEOUT     seconds to wait for Ceph to settle before each drain (default 1800)
+#   SLB_CEPH_WAIT        no = do not wait for Ceph (only when you have checked it yourself)
 
 set -o nounset -o pipefail
 
@@ -86,6 +89,11 @@ for id in $(host_ids); do
   on_node "$addr" "test -s /etc/nmstate/openshift/$short.yml" 2>/dev/null ||
     die "slb-rollout: $node has no /etc/nmstate/openshift/$short.yml yet (is the MachineConfigPool Updated?)"
   settled || die "slb-rollout: cluster not settled (all nodes Ready, etcd and kube-apiserver steady); not touching $node"
+  if [ "${SLB_CEPH_WAIT:-}" != no ]; then
+    log "$node: waiting for Ceph to settle"
+    ceph_settled "${SLB_CEPH_TIMEOUT:-1800}" ||
+      die "slb-rollout: not draining $node while Ceph still recovers (a drain now can deadlock two-node ODF). Check: oc get cephcluster -n openshift-storage -o jsonpath='{.items[0].status.ceph.details}'"
+  fi
   log "$node: drain"
   if ! oc adm drain "$node" --ignore-daemonsets --delete-emptydir-data --force --timeout=300s >"$drainlog" 2>&1; then
     tail -5 "$drainlog" | sed 's/^/    /' >&2

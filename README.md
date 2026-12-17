@@ -21,7 +21,7 @@ New here? Go to [QUICKSTART.md](QUICKSTART.md). Looking for a particular target?
 | Host networking (`NET_LAYOUT`) | `bond-lacp-vlan` · `bond` · `slb-vlan` (OVS balance-slb) · `single-static` · `single-static-vlan` · `single-dhcp`, selectable per host |
 | Hardware discovery | from the BMC (Redfish, iLO, iDRAC, IPMI): MACs, disks, virtual media · from a RHCOS live boot with static networking: interface names, by-id disks, LLDP, LACP negotiation, VLANs per port, gateway/MTU/DNS proof, saved as a Markdown report |
 | Boot delivery | ISO copied to a web directory · Redfish virtual media · PXE artifacts · ISO with a console password for debugging |
-| Install-time manifests (`DAY0_MANIFESTS`) | chrony · cluster network MTU · separate `/var` · spare partition · your own files in `custom-openshift/` |
+| Install-time manifests (`DAY0_MANIFESTS`) | chrony · cluster network MTU · separate `/var` · spare partition · `psi=1` for Virtualization · your own files in `custom-openshift/` |
 | Storage (`STORAGE`) | `lvms` · `odf` (3+ nodes) · `odf-tnf` (two-node, DRBD) · `nfs-csi` (an existing NFS export) · `none` |
 | Day 2 | NMState · storage · image registry (PVC or S3 bucket) · OpenShift Virtualization · htpasswd login · OpenShift GitOps with a root Application pointing at your repository |
 | Disconnected | mirror with oc-mirror v2, `imageDigestSources` and CA in the install config, generated cluster resources applied at install time |

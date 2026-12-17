@@ -24,6 +24,10 @@ where each has its detail; T items are tests that have not been run.
 | T5 | `make csr` | a cluster with pending node CSRs |
 | T6 | `make nmstate`, `virt`, `gitops` since they moved into `scripts/day2-operator.sh` | a cluster |
 | T13 | ssh host key checking against real nodes: `make wait` creating `ocp/known_hosts`, and `make ssh-pin NODE=x` after a single-node reinstall (tested against a local ssh server only) | a cluster |
+| T14 | the Ceph wait in `make slb-rollout` during a real rollout on ODF (two-node and 3+ nodes) | a cluster with ODF on `slb-vlan` |
+| T15 | `cnv-psi` through an install, then Virtualization installed: no MachineConfig rollout should follow | an install that will run Virtualization |
+| T16 | `make fencing-test` with the power-button check, against a BMC that powers off hard and, if available, one that does not | a two-node with fencing cluster |
+| T17 | `NIC_UNUSED` at `MACHINE_MTU` on a node, including a BMC virtual USB network card | hardware with spare ports at MTU 9000 |
 | T7 | `NIC_UNUSED`; `NIC_TSO_SG_OFF` at MTU 1500 | hardware with spare ports; a cluster at MTU 1500 |
 | T8 | two-node with arbiter beyond config validation; `SLB_PIVOT=day0`; `STORAGE=odf` | an install |
 | T9 | PXE boot end to end; `make iso-password` against a 5.0 ISO | a test machine |

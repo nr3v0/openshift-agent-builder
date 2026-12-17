@@ -12,8 +12,8 @@
 #   BOOT_ARTIFACTS_BASE_URL  -> bootArtifactsBaseURL (PXE only, omitted when empty)
 #   NIC_TSO_SG_OFF           space-separated interface names -> ethtool TSO and scatter-gather off
 #                            on those ethernet interfaces of every host (omitted when empty)
-#   NIC_UNUSED / BMnn_NIC_UNUSED   space-separated interface names -> a profile with no addressing,
-#                            so NetworkManager does not auto-configure them
+#   NIC_UNUSED / BMnn_NIC_UNUSED   space-separated interface names -> a profile with no addressing
+#                            and MTU MACHINE_MTU, so NetworkManager does not auto-configure them
 
 set -o errexit -o nounset -o pipefail
 
@@ -47,6 +47,9 @@ if [ -n "${NIC_TSO_SG_OFF:-}" ]; then tso_sg_off "$out" '.hosts[].networkConfig.
 # NetworkManager auto-activates "Wired connection N" on such a NIC: a DHCP lease and a second default
 # route, and replies leave by the wrong interface. A profile with addressing disabled prevents that.
 # NIC_UNUSED applies to every host; BMnn_NIC_UNUSED replaces it for one host.
+# The profile also carries MACHINE_MTU: a port that is cabled but left at 1500 on a jumbo-frame
+# network counts every jumbo frame it receives as an error (NodeNetworkReceiveErrs), and ODF alerts
+# on any interface under 9000 (ODFNodeMTULessThan9000).
 for id in $(host_ids); do
   unused=$(hv "$id" NIC_UNUSED); unused=${unused:-${NIC_UNUSED:-}}
   [ -n "$unused" ] || continue
@@ -55,7 +58,7 @@ for id in $(host_ids); do
     if [ "$(H="$h" N="$n" yq '[.hosts[] | select(.hostname == strenv(H)) | .networkConfig.interfaces[] | select(.name == strenv(N))] | length' "$out")" != 0 ]; then
       die "render-agent-config: $h: $n is in NIC_UNUSED and is also used by the network layout"
     fi
-    H="$h" N="$n" yq -i '(.hosts[] | select(.hostname == strenv(H)) | .networkConfig.interfaces) += [{"name": strenv(N), "type": "ethernet", "state": "up", "ipv4": {"enabled": false}, "ipv6": {"enabled": false}}]' "$out"
+    H="$h" N="$n" MTU="${MACHINE_MTU:?render-agent-config: MACHINE_MTU is not set}" yq -i '(.hosts[] | select(.hostname == strenv(H)) | .networkConfig.interfaces) += [{"name": strenv(N), "type": "ethernet", "state": "up", "mtu": (strenv(MTU) | tonumber), "ipv4": {"enabled": false}, "ipv6": {"enabled": false}}]' "$out"
   done
 done
 

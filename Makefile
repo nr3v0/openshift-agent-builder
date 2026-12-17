@@ -417,12 +417,12 @@ fencing-status:
 	$(call require_topology,tnf)
 	$(SCRIPTS)/ssh-node.sh $(firstword $(MASTER_IDS)) 'sudo pcs stonith status; echo; sudo pcs stonith config' | sed -E 's/(password=).*/\1********/'
 
-## Fence NODE=<name> from its peer through pacemaker - a real power cycle - CONFIRM=yes
+## Fence NODE=<name> from its peer through pacemaker - a real power cycle - then check it was a hard power-off; CONFIRM=yes
 fencing-test:
 	$(call require_topology,tnf)
 	$(call require_node)
 	$(call require_confirm,pacemaker will power-cycle $(NODE))
-	$(SCRIPTS)/ssh-node.sh $(firstword $(filter-out $(call node_id,$(NODE)),$(MASTER_IDS))) 'sudo pcs stonith fence $($(call node_id,$(NODE))_HOSTNAME) && sudo pcs status'
+	@$(SCRIPTS)/fencing-test.sh $(NODE)
 
 #==============================================================================================
 # 7. Day 2 - local baseline (postinstall/), then hand off to Argo CD

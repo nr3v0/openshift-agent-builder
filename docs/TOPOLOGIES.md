@@ -48,10 +48,17 @@ make fencing-status                           # stonith devices (password masked
 make fencing-test NODE=node2 CONFIRM=yes      # node1 power-cycles node2. Then the other way round.
 ```
 
+`fencing-test` passes only if the fenced node went down hard. Some BMCs carry out a Redfish
+`ForceOff` as a press of the power button: the node logs `Power key pressed` and starts a clean
+shutdown in the seconds before power is cut, so a node that should have stopped keeps running.
+Fix that on the BMC before relying on fencing.
+
 Operating rules that differ from larger clusters:
 
 - One node down means no redundancy. Do maintenance one node at a time and wait for full recovery
-  (Pacemaker shows both nodes online, etcd has two voting members) before touching the other.
+  (Pacemaker shows both nodes online, etcd has two voting members, and with `odf-tnf` every Ceph
+  placement group `active+clean`) before touching the other. See "Rebooting nodes on two-node ODF"
+  in DAY2.md, and add `cnv-psi` to `DAY0_MANIFESTS` if the cluster will run Virtualization.
 - After a full shutdown, start the node that was shut down **last** first; it has the newest etcd
   data.
 - A node that was fenced rejoins as a learner and is promoted when caught up. Give it minutes.

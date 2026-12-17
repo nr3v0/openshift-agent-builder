@@ -105,6 +105,12 @@ StorageClass `nfs-csi` becomes the default, with a `VolumeSnapshotClass` `csi-nf
 - `mountPermissions` is `0`: the driver does not chmod; the export's permissions apply. The export
   must let the nodes write as root (`no_root_squash`) or provisioning fails with permission denied.
 - The upstream snapshot CRDs and snapshot controller are **not** installed: OpenShift has its own.
+- **With `hard` mounts, a pause of the NFS server is a pause of every pod using it.** Reads and
+  writes wait instead of failing, on every node at once. Changing the export's access list on the
+  server can do that for a minute or two while it applies the change (the node logs
+  `nfs: server ... not responding`, then `... OK`). Plan export changes like a short storage outage.
+- The provisioner can run on any node and moves when it is rescheduled, so the export must allow
+  read-write from every node address, not only from the node where it happened to start.
 - StorageClass parameters are immutable. To point at another export, delete the class and re-run.
 - The driver images come from `registry.k8s.io`, which the mirror configuration here does not
   include: for a disconnected cluster add them to `additionalImages` and map the registry.
@@ -129,6 +135,23 @@ For two-node with fencing. Steps, in the order the script takes them:
    off: it is not supported on two nodes).
 
 `make storage-status` shows the StorageCluster, mons and OSDs, and the DRBD state on both nodes.
+
+#### Rebooting nodes on two-node ODF
+
+Two-node ODF has no PodDisruptionBudgets, so nothing stops a drain from evicting the only OSD that
+holds current data. While one node reboots, Ceph writes to the other node's OSD alone. Drain that
+other node before the first one's OSD has caught up, and placement groups go `down`, RBD volumes
+cannot unmap, the pods using them never terminate, and the drain never finishes. Uncordoning does
+not help: the Machine Config Operator cordons the node again while its drain is pending.
+
+- Before draining or rebooting a node, wait until every placement group is `active+clean`. Quick
+  check: `oc get cephcluster -n openshift-storage -o jsonpath='{.items[0].status.ceph.details}'`
+  must show no `PG_`, `OSD_` or `MON_DOWN` entry. `make slb-rollout` waits for this itself.
+- The Machine Config Operator does not wait for Ceph. A MachineConfig that reboots nodes (a kernel
+  argument, an update) drains one node right after the other came back. Pause the pool
+  (`oc patch mcp master --type merge -p '{"spec":{"paused":true}}'`), let the first node finish,
+  wait for Ceph as above, then unpause.
+- Recovery when it happened: "Two-node ODF: a drain never finishes" in TROUBLESHOOTING.md.
 
 ### `none`
 
@@ -172,6 +195,13 @@ Two backends, chosen by `REGISTRY_STORAGE`:
 OpenShift Virtualization operator and a default `HyperConverged`. With ODF, waits for the
 virtualization-tuned RBD StorageClass and marks it the default for VM disks. Run it after
 `storage`. Not in the default list because not every cluster hosts VMs.
+
+**It reboots every node once, some time after it is installed.** Its `virt-platform-autopilot`
+creates the MachineConfigs `99-openshift-machineconfig-master-psi-karg` and `...-worker-psi-karg`
+(kernel argument `psi=1`), and the Machine Config Operator rolls them out one node at a time. To
+avoid that, install the cluster with `cnv-psi` in `DAY0_MANIFESTS`: the same MachineConfigs are then
+part of the install, the autopilot adopts them, and nothing changes when Virtualization arrives.
+Without it, expect the rollout and, on two-node ODF, follow "Rebooting nodes on two-node ODF" above.
 
 ## auth-htpasswd, cluster-admins (optional)
 

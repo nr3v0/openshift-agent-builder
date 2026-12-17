@@ -161,6 +161,12 @@ workstation), and confirm the node can reach the *peer's* BMC:
 **`pcs` commands fail with a permission or "haclient" error right after boot**
 Pacemaker is still starting. Retry after a minute.
 
+**`fencing-test` fails: the node logged `Power key pressed` before it went down**
+The BMC carries out power-off as a press of the power button, so the fenced node begins a clean
+shutdown before power is cut, about four seconds on the hardware where this was seen. Look for a
+BMC firmware update or a setting for the power button or power-off behaviour, then repeat the test.
+By hand: `journalctl -b -1 | grep 'Power key pressed'` on the fenced node.
+
 **`fencing-test` powers the node off and it does not come back**
 Check the BMC's power-restore policy and that the stonith action is reboot, then power it on:
 `make bmc-on NODE=...`. Find the cause before going to production.
@@ -224,6 +230,16 @@ The initial DRBD synchronisation of a large partition outlasts the wait. Watch
 The build pushes to the internal registry, which the setup puts on `emptyDir`. If you had already
 moved the registry to a PVC that is not yet usable, the push fails. Run `storage` before `registry`.
 
+**Two-node ODF: a drain never finishes; Ceph shows placement groups `down`**
+A node was drained while its OSD held the only current copy of some data (the other node had just
+rebooted). Volumes cannot unmap, so pods stay Terminating. What worked: pause the pool
+(`oc patch mcp master --type merge -p '{"spec":{"paused":true}}'`), then let the drained node's OSD
+and monitor run on the cordoned node by adding a toleration for
+`node.kubernetes.io/unschedulable` (effect `NoSchedule`) to the `rook-ceph-osd-<n>` and
+`rook-ceph-mon-<x>` Deployments that belong to it. The placement groups went active in about two
+minutes, the volumes unmapped and the drain finished. Rook removes the tolerations again by itself.
+Unpause the pool once Ceph is healthy. Prevention: "Rebooting nodes on two-node ODF" in DAY2.md.
+
 **LVMCluster not Ready: device not found or in use**
 The by-id path belongs to another node (fine with several nodes, the script uses optional paths)
 or the disk has old signatures. `oc get lvmvolumegroupnodestatus -n openshift-lvm-storage -o yaml`
@@ -241,6 +257,16 @@ for multipart uploads (seen with QNAP QuObjects). Use another S3 service, or `RE
 **PVCs on `nfs-csi` stay Pending: `failed to make subdirectory ... read-only file system`**
 The NFS server exports the share read-only to the node network. A mount succeeds and lists the
 share, so test with `mkdir` on a node. Allow read-write for the machine network on the server.
+
+## Working on a node
+
+**Testing on a node changes what monitoring sees.** Tests that run tools on a node, not in a pod,
+leave traces the cluster notices:
+- `podman run` without `--network=host` creates a `cni-podman0` bridge at MTU 1500. ODF's
+  `ODFNodeMTULessThan9000` alert counts it. Use `--network=host`, and remove a leftover bridge with
+  `ip link delete cni-podman0`.
+- Prefer `oc debug node/<name>` (a pod, cleaned up when you exit) over ssh plus podman, and remove
+  test images and files afterwards: `/var` is also where the kubelet keeps images.
 
 ## Day 2 in general
 

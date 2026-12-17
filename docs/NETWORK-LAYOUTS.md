@@ -102,7 +102,10 @@ cordoned between its reboot and the uncordon is checked and uncordoned (so is a 
 that you cordoned yourself: uncordon is the script's last step for every node). If a node does not
 come back right it is left cordoned and the script stops; the other nodes are untouched. A drain
 that does not finish (a PodDisruptionBudget that cannot be met, usually) also stops the run,
-before the reboot; `SLB_DRAIN_FORCE=yes` reboots the node regardless.
+before the reboot; `SLB_DRAIN_FORCE=yes` reboots the node regardless. On a cluster with Ceph (ODF),
+"settled" also means Ceph reports no placement-group, OSD or monitor problem in a fresh health
+check: the next node is drained only once the data written while the previous one was away has been
+copied back (see "Rebooting nodes on two-node ODF" in DAY2.md).
 
 ### Requirements and caveats
 

@@ -108,6 +108,11 @@ Not tested at all, written from the documentation:
   (`bmc-status`, `bmc-media-status`, `inventory`, `cpus`) ran against iDRAC 9 and iLO 5, the ones
   that act (`bmc-boot-iso`, insert, eject, power) did not;
 - `make storage-wipe` with its new in-use checks, and `make csr`, against a cluster;
+- the `cnv-psi` day-0 manifest through an install (its two objects match, field for field, the ones
+  Virtualization 5.0 created on a 5.0.4 cluster);
+- the Ceph wait in `make slb-rollout` during a real rollout (the check itself ran read-only against a
+  5.0.4 cluster with ODF); `make fencing-test`'s power-button check against a BMC (fake ssh only);
+- `NIC_UNUSED` interfaces at `MACHINE_MTU` on a node (the rendered config passes `nmstatectl gc`);
 - `REGISTRY_STORAGE=s3` against a store that accepts registry pushes;
 - `STORAGE=odf` through this script (Local Storage `LocalVolume` then StorageCluster);
 - PXE boot end to end; `make iso-password` against a 5.0 ISO;

@@ -94,3 +94,23 @@ Found consistent: `.PHONY` and `make help` vs USAGE.md; every script, template a
 referenced; no namespace conflicts; no channel pins; secrets never via envsubst or argv; `secrets.env`
 never sourced; rendered configs under umask 077; power-off / restart / wipe need `CONFIRM=yes`; Argo CD
 prune off.
+
+## Lessons from other clusters, 2026-12-16
+
+Things learned on clusters built from older copies of this tooling, checked against this
+repository. Status "open" = not changed here yet; "fixed" = changed in the pull request that added the fix; "covered" = the repository already handles it;
+"not applicable" = this repository does not do the thing that went wrong.
+
+| ID | Kind | Lesson | Gap here | Status |
+|---|---|---|---|---|
+| L1 | bug | A cabled but unused port at MTU 1500 on a jumbo-frame network counts every jumbo frame as a receive error (`rx_oversize_pkts_phy`; `NodeNetworkReceiveErrs` goes pending in bursts), and ODF's `ODFNodeMTULessThan9000` alert fires for any interface under 9000, including the BMC's virtual USB network card (`cdc_ether`) | `NIC_UNUSED` gives spare ports a profile with no MTU (`scripts/render-agent-config.sh`), so they stay at 1500 | fixed: `NIC_UNUSED` profiles carry `MACHINE_MTU`; docs name the BMC USB NIC |
+| L2 | bug | On two-node ODF, draining a node right after the other one rebooted can deadlock: Ceph wrote only to the drained node's OSD while the peer was down, the drain evicts that OSD, placement groups go `down`, RBD volumes cannot unmap, the drain never finishes. Uncordon alone does not help while the node's `desiredDrain` annotation is set | `slb-rollout.sh` `settled()` waits for nodes, etcd and the API server only, not for every placement group to be `active+clean`, before it drains the next node | fixed: `ceph_settled` in lib.sh; `slb-rollout` waits for Ceph before each drain (`SLB_CEPH_TIMEOUT`, `SLB_CEPH_WAIT=no`); DAY2 "Rebooting nodes on two-node ODF", TROUBLESHOOTING recovery |
+| L3 | doc | OpenShift Virtualization's autopilot adds MachineConfigs with the kernel argument `psi=1` after install, which reboots every node in turn. On two nodes that rollout set off L2 | DAY2 `virt` does not mention it; no day-0 option to ship `psi=1` at install. Seen on 4.22; not yet checked for 5.0 | fixed: day-0 manifest `cnv-psi` (the autopilot's two MachineConfigs, same names and content); documented in DAY2 virt. Confirmed on 5.0.4 with Virtualization 5.0.0 |
+| L4 | doc | With `hard` NFS mounts, every read and write on every node hangs (about two minutes seen) while the NFS server applies an export change; pods wait rather than fail | `docs/DAY2.md` nfs-csi section does not say so | fixed: DAY2 nfs-csi notes on `hard` mounts and server pauses |
+| L5 | doc | The nfs-csi controller can move to any node, so the export must allow read-write from every node address, not only the one that ran it first | covered: `docs/TROUBLESHOOTING.md` (read-only file system) says to allow the machine network | covered |
+| L6 | doc | `podman run` on a node without `--network=host` creates a `cni-podman0` bridge at MTU 1500, which trips the ODF MTU alert | no doc mention; the repository runs nothing with podman on nodes | fixed: TROUBLESHOOTING "Working on a node" |
+| L7 | doc | A BMC whose Redfish `ForceOff` is carried out as a power-button press makes a fenced node start a graceful shutdown before power is cut. Check after a fencing test: the fenced node's previous boot journal must not contain `Power key pressed` | `make fencing-test` and `docs/TOPOLOGIES.md` do not mention the check | fixed: `scripts/fencing-test.sh` waits for the node and fails on `Power key pressed` in the previous boot; TOPOLOGIES, TROUBLESHOOTING |
+| L8 | - | The web console's Alertmanager receiver form writes `slack_api_url` back and crash-loops Alertmanager when the config uses `slack_api_url_file` | the repository ships no Alertmanager config | not applicable |
+| L9 | - | `coreos-installer` 0.21 rejects Ignition spec 3.5.0 | discovery writes spec 3.3.0; the container image is unpinned (S4). Relevant only if S4 pins an old version | not applicable |
+| L10 | - | ODF's DRBD setup leaves the image registry on emptyDir | covered: `day2-registry.sh` clears `emptyDir` when it sets PVC or S3 storage | covered |
+| L11 | - | Pruning rendered MachineConfigs strands a node that was installed but never joined | adding nodes is out of scope (docs/ASSUMPTIONS.md) | not applicable |

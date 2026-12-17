@@ -178,7 +178,7 @@ For hosts with `BMnn_BMC_ADDRESS`; credentials from `secrets.env`.
 |---|---|
 | `make tnf-status` | nodes, etcd operator and pacemaker status, over ssh so it works while the API is down |
 | `make fencing-status` | pacemaker fencing devices (BMC password masked) |
-| `make fencing-test NODE=x CONFIRM=yes` | has the peer fence the node: a real power cycle. Do it once before you rely on it |
+| `make fencing-test NODE=x CONFIRM=yes` | has the peer fence the node: a real power cycle. Waits for it to boot again (`FENCE_TIMEOUT`, 1200 s) and fails if the node logged a power-button press before it went down (a BMC whose power-off is not a hard off). Do it once per node before you rely on it |
 
 ## 8. Day 2
 
@@ -205,10 +205,10 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 |---|---|
 | `make slb-machineconfig` | renders the MachineConfigs into `tmp/<cluster>/slb/` for review |
 | `make slb-pivot CONFIRM=yes` | applies them, waits for the pools, then drains, reboots and verifies one node at a time (`scripts/slb-rollout.sh`). The switch ports must not be in a LAG |
-| `make slb-rollout CONFIRM=yes` | only the per-node reboot step, for nodes that are not on balance-slb yet; resumes an interrupted pivot (a node left cordoned is checked and uncordoned). A drain that does not finish stops the run before the reboot; `SLB_DRAIN_FORCE=yes` reboots anyway |
+| `make slb-rollout CONFIRM=yes` | only the per-node reboot step, for nodes that are not on balance-slb yet; resumes an interrupted pivot (a node left cordoned is checked and uncordoned). A drain that does not finish stops the run before the reboot; `SLB_DRAIN_FORCE=yes` reboots anyway. On a cluster with Ceph it also waits, before each drain, until Ceph reports no placement-group, OSD or monitor problem (`SLB_CEPH_TIMEOUT`, 1800 s; `SLB_CEPH_WAIT=no` skips) |
 | `make slb-check` | verifies on every node that both bond members are real NICs, that they and `br-ex` carry `MACHINE_MTU`, and that `br-ex` has the node address |
 
-`NIC_UNUSED` (space-separated interface names, or `BMnn_NIC_UNUSED` for one host) gives spare NICs a profile with no addressing, so NetworkManager does not take a DHCP lease on them when they get link.
+`NIC_UNUSED` (space-separated interface names, or `BMnn_NIC_UNUSED` for one host) gives spare NICs a profile with no addressing and `MACHINE_MTU` (a cabled port at 1500 on a jumbo-frame network counts every jumbo frame as an error, and ODF alerts on any interface under 9000; list the BMC's virtual USB network card too), so NetworkManager does not take a DHCP lease on them when they get link.
 
 `NIC_TSO_SG_OFF` (space-separated interface names) turns TSO and scatter-gather off on those NICs in the install config and the pivot; see "NIC offload quirks" in [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md).
 

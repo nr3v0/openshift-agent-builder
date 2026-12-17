@@ -149,6 +149,35 @@ ssh_pin() {
   fi
 }
 
+# ceph_settled [timeout s] - on a cluster that runs Ceph (a CephCluster in openshift-storage), wait
+# until Ceph reports no placement-group, OSD, object or monitor problem in a health check taken after
+# this call started, so a node is not drained while the only up-to-date copy of some data is on it.
+# Two-node ODF has no PodDisruptionBudgets to stop that, and the drain then deadlocks (placement
+# groups down, RBD volumes that cannot unmap). Returns 0 at once when there is no CephCluster.
+CEPH_PROBLEMS='^(PG_|OSD_|OBJECT_|MON_DOWN|SLOW_OPS)'
+ceph_problems() { # prints what is wrong, nothing when settled; "stale" when there is no check newer than $1
+  oc --request-timeout=15s get cephcluster -n openshift-storage -o json 2>/dev/null |
+    SINCE="$1" P="$CEPH_PROBLEMS" jq -r '.items[0].status.ceph as $c
+      | if $c == null then "no status"
+        elif ($c.lastChecked // "") <= env.SINCE then "stale"
+        else ([if ($c.health // "") == "HEALTH_ERR" then "HEALTH_ERR" else empty end]
+              + [($c.details // {}) | keys[] | select(test(env.P))]) | join(" ") end'
+}
+ceph_settled() {
+  local timeout="${1:-1800}" since end p=""
+  [ -n "$(oc --request-timeout=15s get cephcluster -n openshift-storage -o name 2>/dev/null)" ] || return 0
+  # "after this call started" by the cluster's own clock: the check that is current now does not count
+  since=$(oc --request-timeout=15s get cephcluster -n openshift-storage -o jsonpath='{.items[0].status.ceph.lastChecked}' 2>/dev/null)
+  end=$(( $(date +%s) + timeout ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    p=$(ceph_problems "$since")
+    [ -z "$p" ] && return 0
+    sleep 20
+  done
+  say "❗Ceph is not settled after ${timeout}s: ${p:-no answer}"
+  return 1
+}
+
 #---- BMC transport ---------------------------------------------------------------------------------
 # bmc_split <address> - split any address form the installer accepts (redfish+https://host/path,
 # idrac-virtualmedia://host/path, https://host, ipmi://host, or a bare host) into

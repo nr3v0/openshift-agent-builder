@@ -227,11 +227,17 @@ ipmi_discover() {
 
 #---- ask the BMC ---------------------------------------------------------------------------------
 if [ "$protocol" = auto ]; then
-  prc=0; curl -sS "${BMC_TLS[@]}" --max-time 15 -o /dev/null "$base/redfish/v1/" 2>"$work/curl.err" || prc=$?
+  # Some BMCs take more than 15 s to answer the first request after idling: one retry on a
+  # timeout. An address that names a scheme (https://, redfish+...) or a port asked for Redfish,
+  # so a failure there is reported, not hidden behind an IPMI attempt on another port.
+  probe() { prc=0; curl -sS "${BMC_TLS[@]}" --max-time "${RF_PROBE_TIMEOUT:-30}" -o /dev/null "$base/redfish/v1/" 2>"$work/curl.err" || prc=$?; }
+  probe; [ "$prc" != 28 ] || { say "ℹ $base is slow to answer - trying once more"; probe; }
   case "$prc" in 35|51|58|60|77) die "discover: $base: $(bmc_why)" ;; esac
   if [ "$prc" = 0 ]; then protocol=redfish
-  elif command -v ipmitool >/dev/null; then protocol=ipmi; say "ℹ no Redfish service at $base - trying IPMI"
-  else die "discover: no Redfish service at $base, and ipmitool is not installed"; fi
+  elif [[ "$bmc" == *://* || "$bmc_host" == *:* ]]; then
+    die "discover: no Redfish answer from $base: $(bmc_why) (for IPMI give ipmi://<host> or --protocol ipmi)"
+  elif command -v ipmitool >/dev/null; then protocol=ipmi; say "ℹ no Redfish service at $base ($(bmc_why)) - trying IPMI"
+  else die "discover: no Redfish service at $base ($(bmc_why)), and ipmitool is not installed"; fi
 fi
 case "$protocol" in
   redfish) redfish_discover ;;

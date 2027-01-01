@@ -1,7 +1,8 @@
 # TODO
 
 Outstanding items. IDs starting with S or Q are from the review in [FINDINGS.md](FINDINGS.md),
-where each has its detail; T items are tests that have not been run.
+where each has its detail; T items are tests that have not been run; E items are features not
+built yet.
 
 ## Open findings
 
@@ -13,12 +14,18 @@ where each has its detail; T items are tests that have not been run.
 | Q6 | a `NIC_TSO_SG_OFF` name that matches no interface is ignored without a warning | names must be the agent-config interface names (`BMnn_NIC_1` / `_NIC_2`) |
 | Q7 | `make dns-check` may end without a message when the DNS server is unreachable | not reproduced |
 
+## Features
+
+| ID | Item | Note |
+|---|---|---|
+| E1 | `ISO_SERVE=yes`: the builder serves the ISO itself, with a temporary web server on this workstation for as long as the BMC needs it, so no NAS or docroot is needed (`ISO_PUBLISH_DIR` / `ISO_URL` stay the default) | Proposed 2026-12-17. Removes the hardest prerequisite for a one-machine test. Catches: the BMC network must reach this workstation; for an install it must stay up until the ISO has been read; plain http unless a certificate is supplied (the agent ISO holds the pull secret, so bind to the BMC-facing address only and stop the server after boot). Publishing stays in the builder, not in a Redfish shim: BMCs take a URL through `InsertMedia`, whatever implements it |
+
 ## Not tested yet
 
 | ID | Item | Needs |
 |---|---|---|
 | T1 | `bmc-boot-iso`, `bmc-media-insert`, `bmc-media-eject` and the power targets since they moved to the shared Redfish transport | a machine that may be power-cycled |
-| T2 | `make discover-live` end to end since the same rework (the ISO build was run; boot, gather and finish were not) | the same |
+| T2 | `make discover-live` end to end since the same rework (the ISO build was run; boot, gather and finish were not); `LIVE_PASSWORD=yes` console login (the ignition change was checked, not a boot) | the same |
 | T3 | `make slb-rollout`: resuming after an interruption, and stopping on a failed drain | a cluster on the `slb-vlan` layout |
 | T4 | `make storage-wipe` and `storage-wipe-check` with the in-use checks | a cluster with spare disks |
 | T5 | `make csr` | a cluster with pending node CSRs |

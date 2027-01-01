@@ -92,6 +92,11 @@ and the two are cross-checked. Two masters could be a two-node-with-fencing clus
 three-node cluster with a block missing; only you know which, and the difference is not one to
 guess at.
 
+When the env file has no `TOPOLOGY` line it is `standard` (control plane plus workers, from
+`defaults.mk`). That is safe to default because the cross-check still runs: an SNO, two-node or
+three-node set of host blocks without a `TOPOLOGY` line stops at `make configs` instead of being
+built as something else.
+
 ## Secrets never pass through a template
 
 The pull secret, SSH key, CA bundles and BMC credentials are not in `cluster.env` and are never

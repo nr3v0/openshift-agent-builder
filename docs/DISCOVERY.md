@@ -140,6 +140,37 @@ already say how to reach the machine:
 Interfaces are matched by MAC address, so the kernel's names need not be known beforehand: that
 is what you are here to find out.
 
+## Serving the ISO to the BMC
+
+A BMC's virtual media cannot take a file from your workstation: it downloads the ISO from a URL.
+So `make discover-live` needs a web server the BMC can reach, and two settings that tell the
+builder where it is:
+
+| Variable | What it is |
+|---|---|
+| `ISO_PUBLISH_DIR` | a directory on this workstation that the web server serves (a local docroot, or an NFS/SMB mount of one) |
+| `ISO_URL` | the URL of the agent ISO in that directory, e.g. `http://192.0.2.2/isos/mycluster-agent.x86_64.iso` |
+
+```sh
+# cluster.env
+ISO_PUBLISH_DIR=/srv/www/isos
+ISO_URL=http://192.0.2.2/isos/mycluster-agent.x86_64.iso
+```
+
+The discovery ISO is copied into `ISO_PUBLISH_DIR` as `<cluster>-discover-<host>.x86_64.iso`
+and served from the same directory as `ISO_URL` names, so `ISO_URL` may be set before the agent
+ISO exists. After copying, the builder fetches the size from the URL and stops if it does not
+match, so a path/URL mismatch is caught before the BMC is asked. `finish` deletes the published
+copy. The same two settings are used later by `make publish-iso` and `make bmc-boot-iso`.
+
+Without them, `make discover-live` stops before building anything. Either set them, or boot
+the ISO yourself (next section).
+
+Check the pair before the first run: a file you put in `ISO_PUBLISH_DIR` must be fetchable from
+the BMC's network at the matching URL (`curl -sI <url>` from a host on that network). The
+ISO holds your ssh public key and the host's network settings, nothing secret; the agent ISO
+later served from the same place holds the pull secret, so keep that server inside the lab.
+
 ## The steps, separately
 
 ```sh
@@ -253,8 +284,15 @@ The untagged VLAN's id is only known from LLDP; frames on it carry no id.
 
 `gather` waits `LIVE_TIMEOUT` seconds (default 900) for ssh. If it gives up, the ISO booted but
 the network did not come up as described, which is exactly the finding you wanted before an
-install. On the node's console (`ip -br addr`, `nmcli device`, `cat /proc/net/bonding/bond0`),
-or by elimination from the workstation:
+install. Look on the node's console (`ip -br addr`, `nmcli device`, `cat /proc/net/bonding/bond0`).
+The live ISO has no password, so the console shows a login prompt you cannot pass. Rebuild it with
+one for this debugging boot only (the hash is in the ISO; `finish` deletes it):
+
+```sh
+make discover-live-iso NODE=node1 LIVE_PASSWORD=yes     # prompts; then log in as core on the console
+```
+
+Or work it out by elimination from the workstation:
 
 | Try | It works, so |
 |---|---|

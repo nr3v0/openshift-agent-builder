@@ -6,8 +6,8 @@
 # cluster uses as its fencing endpoint) with BMC_USER / BMC_PASS from secrets.env. The credentials
 # go to curl on stdin (-K -), never on the command line.
 #
-# The BMC's certificate is verified unless BMC_CERT_VERIFICATION=Disabled (the same setting the
-# fencing credentials get). BMCs ship self-signed: either set Disabled, or give the signing CA in
+# The BMC's certificate is verified unless BMC_CERT_VERIFICATION=false (the same setting the
+# fencing credentials get). BMCs ship self-signed: either set false, or give the signing CA in
 # BMC_CA_FILE. An http:// address works and is warned about: the password then travels in clear.
 #
 # There are no vendor branches. What differs between vendors is where things live, and that is

@@ -71,7 +71,7 @@ make init EXAMPLE=compact
   all been run on hardware in their current form. Start on machines that may be wiped.
 - **Two defaults that trip people up:**
   - BMC certificates are verified. A BMC with its factory self-signed certificate needs
-    `BMC_CERT_VERIFICATION=Disabled` in `cluster.env` (or `BMC_CA_FILE`).
+    `BMC_CERT_VERIFICATION=false` in `cluster.env` (or `BMC_CA_FILE`).
   - The virtual-media targets need `BMnn_VMEDIA`; `make discover` prints the line to add.
 - **The agent ISO holds their pull secret** (and the BMC credentials for two-node with fencing).
   Publish it only where the BMCs can reach it. `make wait` removes the published copy after the

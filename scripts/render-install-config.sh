@@ -11,11 +11,11 @@
 #   tnf       2        0        0        baremetal + controlPlane.fencing.credentials
 #   tna       2        1        0        baremetal + arbiter machine pool
 #   compact   3        0        0-1      baremetal
-#   ha        3-5      0        2+       baremetal
+#   standard  3-5      0        2+       baremetal
 #
 # The declared TOPOLOGY is checked against the roles in the BMnn blocks: stating the intent and
 # deriving it are two views of the same fact, and a mismatch is a mistake worth stopping for.
-# PLATFORM=none overrides baremetal for tna/compact/ha (you then bring your own load balancer);
+# PLATFORM=none overrides baremetal for tna/compact/standard (you then bring your own load balancer);
 # it is rejected for tnf.
 #
 # Secrets are read here from files and set with yq strenv(), after templating. They never pass
@@ -31,13 +31,15 @@ out="${1:?usage: render-install-config.sh <output file>}"
 
 m=$(count_role master); a=$(count_role arbiter); w=$(count_role worker)
 bad() { die "TOPOLOGY=$TOPOLOGY needs $1; the BMnn blocks define $m master, $a arbiter, $w worker"; }
-case "${TOPOLOGY:?TOPOLOGY is not set (sno, tnf, tna, compact or ha)}" in
+# "ha" was the name of "standard" in v0.1.0; still read so older env files keep working
+if [ "${TOPOLOGY:-}" = ha ]; then say "ℹ TOPOLOGY=ha is now called standard"; TOPOLOGY=standard; fi
+case "${TOPOLOGY:?TOPOLOGY is not set (sno, tnf, tna, compact or standard)}" in
   sno)     [ "$m" = 1 ] && [ "$a" = 0 ] && [ "$w" = 0 ] || bad "exactly 1 master" ;;
   tnf)     [ "$m" = 2 ] && [ "$a" = 0 ] && [ "$w" = 0 ] || bad "exactly 2 masters" ;;
   tna)     [ "$m" = 2 ] && [ "$a" = 1 ] && [ "$w" = 0 ] || bad "2 masters and 1 arbiter" ;;
   compact) [ "$m" = 3 ] && [ "$a" = 0 ] && [ "$w" -le 1 ] || bad "3 masters and at most 1 worker" ;;
-  ha)      [ "$m" -ge 3 ] && [ "$m" -le 5 ] && [ "$a" = 0 ] && [ "$w" -ge 2 ] || bad "3 to 5 masters and 2 or more workers" ;;
-  *) die "TOPOLOGY=$TOPOLOGY is not one of sno, tnf, tna, compact, ha" ;;
+  standard) [ "$m" -ge 3 ] && [ "$m" -le 5 ] && [ "$a" = 0 ] && [ "$w" -ge 2 ] || bad "3 to 5 masters and 2 or more workers" ;;
+  *) die "TOPOLOGY=$TOPOLOGY is not one of sno, tnf, tna, compact, standard" ;;
 esac
 
 platform="${PLATFORM:-}"
@@ -76,9 +78,13 @@ if [ "$TOPOLOGY" = tnf ]; then
   load_secrets
   : "${BMC_USER:?BMC_USER is not set (${SECRETS_FILE:-secrets.env}) - TNF fencing needs it}" "${BMC_PASS:?BMC_PASS is not set (${SECRETS_FILE:-secrets.env})}"
   export BMC_USER BMC_PASS
+  # BMC_CERT_VERIFICATION is true/false; the installer's field is Enabled/Disabled
+  verify=$(bmc_verify) || exit 1
+  CERT_VERIFICATION=Disabled; [ "$verify" != true ] || CERT_VERIFICATION=Enabled
+  export CERT_VERIFICATION
   fencing=$(mktemp); trap 'rm -f "$fencing"' EXIT
   "$here/render-hosts.sh" "$TEMPLATE_DIR/fencing-credential.yaml.tpl" master > "$fencing"
-  F="$fencing" yq -i '.controlPlane.fencing.credentials = load(strenv(F)) | .controlPlane.fencing.credentials[].username = strenv(BMC_USER) | .controlPlane.fencing.credentials[].password = strenv(BMC_PASS)' "$out"
+  F="$fencing" yq -i '.controlPlane.fencing.credentials = load(strenv(F)) | .controlPlane.fencing.credentials[].username = strenv(BMC_USER) | .controlPlane.fencing.credentials[].password = strenv(BMC_PASS) | .controlPlane.fencing.credentials[].certificateVerification = strenv(CERT_VERIFICATION)' "$out"
 fi
 
 # Disconnected: the release payload only. Operator mirrors come from the IDMS/ITMS that oc-mirror

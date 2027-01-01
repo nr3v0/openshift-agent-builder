@@ -1,7 +1,7 @@
 # Topologies
 
-`TOPOLOGY` in `cluster.env` declares what you are building. The roles in the `BMnn` blocks must
-agree with it; `make configs` stops if they do not.
+`TOPOLOGY` in `cluster.env` declares what you are building; without it the cluster is `standard`.
+The roles in the `BMnn` blocks must agree with it; `make configs` stops if they do not.
 
 | `TOPOLOGY` | masters | arbiter | workers | platform | VIPs | Survives |
 |---|---|---|---|---|---|---|
@@ -9,9 +9,9 @@ agree with it; `make configs` stops if they do not.
 | `tnf` | 2 | 0 | 0 | `baremetal` | yes | one node, by power-fencing the other |
 | `tna` | 2 | 1 | 0 | `baremetal` | yes | one node, with the arbiter keeping quorum |
 | `compact` | 3 | 0 | 0 or 1 | `baremetal` | yes | one node |
-| `ha` | 3 to 5 | 0 | 2 or more | `baremetal` | yes | one control-plane node (two with five), plus workers |
+| `standard` | 3 to 5 | 0 | 2 or more | `baremetal` | yes | one control-plane node (two with five), plus workers |
 
-`PLATFORM=none` may be set for `tna`, `compact` and `ha`: no VIPs are configured and you provide an
+`PLATFORM=none` may be set for `tna`, `compact` and `standard`: no VIPs are configured and you provide an
 external load balancer for the API and ingress.
 
 ## sno: single-node OpenShift
@@ -35,7 +35,7 @@ Required beyond the common settings:
 - `BMC_USER` and `BMC_PASS` in `secrets.env`. They are written into the install config
   (`controlPlane.fencing.credentials`) and from there into the cluster. Use a BMC account with
   power-control rights, and expect to rotate it like any other credential the cluster holds.
-- `BMC_CERT_VERIFICATION=Disabled` unless the BMCs carry certificates the nodes trust. The same
+- `BMC_CERT_VERIFICATION=false` unless the BMCs carry certificates the nodes trust. The same
   setting decides whether the workstation's `make bmc-*` and `make discover` verify them.
 - **Each node must reach the other node's BMC** over the network. Verify from a node, not from the
   workstation.
@@ -82,10 +82,10 @@ control-plane components, and no workloads. Quorum is ordinary three-member etcd
 ## compact: three nodes
 
 Three control-plane nodes that also run workloads. The straightforward highly available cluster.
-Zero or one worker blocks are accepted (more workers means you want `ha`).
+Zero or one worker blocks are accepted (more workers means you want `standard`).
 Storage: `odf` with a data disk in each node, or `lvms`.
 
-## ha: control plane plus workers
+## standard: control plane plus workers
 
 Three to five control-plane nodes (`BMnn_ROLE` unset or `master`) and two or more workers
 (`BMnn_ROLE=worker`). Day-0 Butane manifests are rendered once per role present, so masters and

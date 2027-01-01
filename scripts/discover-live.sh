@@ -28,6 +28,9 @@
 #   LIVE_SSH_HOST / LIVE_SSH_PORT   reach the node somewhere else than <ip>:22 (NAT, port forward)
 #   LIVE_TIMEOUT  seconds to wait for ssh (default 900)     LLDP_WAIT  seconds to listen (default 35)
 #   RHCOS_LIVE_ISO   path of an already downloaded live ISO (disconnected sites)
+#   LIVE_PASSWORD=yes  prompt for a console password for user core, for when the node boots but
+#                 cannot be reached over ssh (log in on the BMC console, check `ip -br addr`,
+#                 `nmcli`). Only the hash goes into the ISO; anyone who has the ISO can read it.
 #   PROBE_VLANS   VLAN ids to ask for, e.g. "200 300-310": those that stayed silent while listening
 #   LACP_PROBE=no do not put idle ports in a temporary 802.3ad bond to ask the switch for LACP
 # gather also reports, per port, whether the switch negotiates LACP and with which port-channel,
@@ -146,6 +149,14 @@ do_iso() {
       # no DHCP profile on the ports the layout does not use, and listen for LLDP on every profile
       {path: "/etc/NetworkManager/conf.d/90-discover.conf", mode: 420, overwrite: true,
        contents: {source: "data:,%5Bmain%5D%0Ano-auto-default%3D*%0A%0A%5Bconnection%5D%0Aconnection.lldp%3D1%0A"}}]}}' > "$w/live.ign"
+  if [ "${LIVE_PASSWORD:-no}" = yes ]; then
+    local pw hash
+    read -rsp "Console password for user core on the discovery ISO: " pw </dev/tty; echo >&2
+    [ -n "$pw" ] || die "discover-live: empty password"
+    hash=$(openssl passwd -6 -stdin <<<"$pw"); unset pw
+    H="$hash" jq '.passwd.users[0].passwordHash = env.H' "$w/live.ign" > "$w/live.ign.new" && mv "$w/live.ign.new" "$w/live.ign"
+    say "ℹ console login enabled: user core, the password you typed (hash in the ISO; delete the ISO after use)"
+  fi
   base=$(base_iso)
   rm -f "$iso"
   for f in "$w"/net/*.nmconnection; do args+=(--network-keyfile "$f"); done

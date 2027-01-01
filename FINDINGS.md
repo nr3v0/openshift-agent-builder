@@ -20,7 +20,7 @@ in any tracked file or anywhere in the history.
 
 Fixes that change behaviour for an existing clone:
 
-- BMC certificates are verified unless `BMC_CERT_VERIFICATION=Disabled` (S2). A BMC with its
+- BMC certificates are verified unless `BMC_CERT_VERIFICATION=false` (S2; the value was `Disabled` before it became true/false, and `Enabled`/`Disabled` are still read). A BMC with its
   factory self-signed certificate needs that line, or `BMC_CA_FILE`.
 - `BMnn_VMEDIA` is required by the virtual-media targets; the guessed default is gone (Q23).
 - `bmc-boot-cd`, `bmc-media-insert` and `bmc-media-eject` need `CONFIRM=yes` (S5).
@@ -43,7 +43,7 @@ What the fixes were tested with, and what they were not, is in
 | ID | Sev | Where | Finding | Fix | Check | Status |
 |---|---|---|---|---|---|---|
 | S1 | high | Makefile `publish-iso`, `agent-pxe`; examples | Agent ISO (pull secret inside) published world-readable, `http://` examples, never removed, not documented as a secret. Whether it also holds fencing BMC credentials is unverified. | `unpublish-iso`, tight mode, document, prefer https | checked | fixed: `unpublish-iso`, `make wait` removes the ISO (KEEP_ISO=yes), docs; example URLs still http with a warning |
-| S2 | med | `redfish.sh` rf(), `discover.sh` | `curl -k` always; `BMC_CERT_VERIFICATION` only reaches the fencing stanza; `http://` BMC accepted | honour the setting, `BMC_CA_FILE`, warn on http | checked | fixed: `BMC_CERT_VERIFICATION` and `BMC_CA_FILE` honoured by every BMC call; http warned. BEHAVIOUR CHANGE: self-signed BMCs now need `Disabled` |
+| S2 | med | `redfish.sh` rf(), `discover.sh` | `curl -k` always; `BMC_CERT_VERIFICATION` only reaches the fencing stanza; `http://` BMC accepted | honour the setting, `BMC_CA_FILE`, warn on http | checked | fixed: `BMC_CERT_VERIFICATION` and `BMC_CA_FILE` honoured by every BMC call; http warned. BEHAVIOUR CHANGE: self-signed BMCs now need `false` (was `Disabled`; the old values are still accepted) |
 | S3 | med | `day2-storage.sh:155-157` | odf-tnf: script from a cluster ConfigMap is executed on the workstation unchecked (may be the vendor procedure; unverified) | show sha256, require CONFIRM | checked | fixed: prints sha256, needs CONFIRM=yes or matching `DRBD_SETUP_SHA256` |
 | S4 | med | `get-clients.sh:53-68`; coreos-installer image tag | oc-mirror, butane, yq not checksum-verified; yq/butane "latest"; image tag unpinned | verify oc-mirror from fetched sums; pin the rest | checked | open |
 | S5 | med | Makefile `bmc-boot-cd`, `bmc-media-insert`, `bmc-media-eject`, `bmc-on` | no `CONFIRM=yes`; armed CD boot makes the next reboot start the installer | require CONFIRM on the first three | checked | fixed: CONFIRM=yes on bmc-boot-cd, bmc-media-insert, bmc-media-eject (bmc-on left unguarded, documented) |
@@ -114,3 +114,15 @@ repository. Status "open" = not changed here yet; "fixed" = changed in the pull 
 | L9 | - | `coreos-installer` 0.21 rejects Ignition spec 3.5.0 | discovery writes spec 3.3.0; the container image is unpinned (S4). Relevant only if S4 pins an old version | not applicable |
 | L10 | - | ODF's DRBD setup leaves the image registry on emptyDir | covered: `day2-registry.sh` clears `emptyDir` when it sets PVC or S3 storage | covered |
 | L11 | - | Pruning rendered MachineConfigs strands a node that was installed but never joined | adding nodes is out of scope (docs/ASSUMPTIONS.md) | not applicable |
+
+## Testing a clone, 2026-12-16
+
+Found while testing a clone at `v0.1.0`; pulled back here.
+
+| ID | Kind | Where | Finding | Status |
+|---|---|---|---|---|
+| D1 | bug | `scripts/discover.sh` protocol probe | A BMC whose Redfish service root took 11 s, then more than 15 s, to answer after idling (0.02 s once warm) timed out against the 15 s probe. A timeout was taken to mean "no Redfish", so `make discover BMC=https://host:port` tried IPMI on port 623 and reported `Unable to establish IPMI v2 / RMCP+ session`, hiding the real cause | fixed: the probe waits `RF_PROBE_TIMEOUT` (30 s) and retries once on a timeout; an address with a scheme or a port no longer falls back to IPMI; curl's reason is printed |
+| D2 | config | the clone's `secrets.env` | the BMC under test answered HTTP 401 to `BMC_USER` / `BMC_PASS` | not applicable here: a credential issue in that clone, not a builder bug |
+| D3 | bug | `make discover-live` | With `ISO_PUBLISH_DIR` and `ISO_URL` unset, the ISO step built the ISO and said "boot it yourself, then discover-live-gather", then the boot step stopped with `ISO_URL is not set`: two contradicting messages, after a full ISO build. Nothing was powered | fixed: `discover-live-confirm` checks both before anything is built and names the manual path (`discover-live-iso`, boot by hand, `discover-live-gather`) |
+| D4 | network | discovery ISO on a test clone, `slb-vlan` | Live ISO booted; the console showed `bond0` DOWN with both ports `disconnected`, later `vlan50` failing with `ip-config-unavailable` four times in a row as soon as `bond0` got carrier. Cause: the node's address (`BMnn_IP`, also `AGENT_RENDEZVOUS_IP`) was already in use on that VLAN by the workstation itself, so NetworkManager's IPv4 duplicate-address detection refused it. (While the bond had no carrier there was no one to conflict with, which is why the address showed up at first.) MTU 9000 was ruled out: the same hardware ran an installed cluster at 9000. Why both ports were `disconnected` on the first screen is not fully explained; they attached once retried | cause found: the clone's address plan. Builder gap: nothing checks that the planned node addresses are free (D5) |
+| D5 | gap | `make validate` / `discover-live-iso` / `agent-image` | No check that `BMnn_IP`, `AGENT_RENDEZVOUS_IP` and the VIPs are unused before a boot. A conflict shows up only on the node's console as `ip-config-unavailable` | open: proposed check: fail if an address is local to the workstation (`ip route get` says `local`), warn if it answers ping/ARP before the node is booted |

@@ -116,7 +116,7 @@ default: help
 # 1. Configuration and preflight
 #==============================================================================================
 
-## Create cluster.env and secrets.env from an example: make init EXAMPLE=sno|tnf|tna|compact|ha-workers
+## Create cluster.env and secrets.env from an example: make init EXAMPLE=sno|tnf|tna|compact|standard
 init:
 	@[ -r "examples/$(EXAMPLE).env" ] || { echo "❗set EXAMPLE to one of: $$(ls examples | sed 's/\.env$$//' | xargs)"; exit 1; }
 	@[ ! -e $(ENVFILE) ] || { echo "❗$(ENVFILE) already exists - not overwriting it"; exit 1; }
@@ -312,6 +312,11 @@ discover-live: discover-live-confirm discover-live-iso discover-live-boot discov
 # first prerequisite, so a missing CONFIRM is reported before a minute is spent building the ISO
 discover-live-confirm:
 	$(call require_node)
+	@[ -n "$(ISO_PUBLISH_DIR)" ] && [ -n "$(ISO_URL)" ] || { \
+	  echo "❗make discover-live boots $(NODE) through its BMC, and the BMC fetches the ISO over http(s): set ISO_PUBLISH_DIR"; \
+	  echo "  (a directory your web server serves) and ISO_URL (a URL in that directory; the discovery ISO is published next to it)."; \
+	  echo "  Without a web server: make discover-live-iso NODE=$(NODE), boot that file by hand (USB, BMC console), then make discover-live-gather NODE=$(NODE)"; \
+	  exit 1; }
 	$(call require_confirm,this boots $(NODE) from the discovery ISO - it powers the machine on or force-restarts it - and powers it off afterwards)
 
 ## Build (and publish) the per-host RHCOS live ISO with the host's static network layout and your ssh key

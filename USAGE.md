@@ -23,7 +23,7 @@ For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behin
   what it boots from or its virtual CD, wipes a disk, or changes node networking. Without it the
   target stops and says what it would have done. Not guarded: `bmc-on` (powering on), and the
   day-2 targets that only add to a cluster.
-- **BMC certificates** are verified unless `BMC_CERT_VERIFICATION=Disabled`; give a private CA in
+- **BMC certificates** are verified unless `BMC_CERT_VERIFICATION=false`; give a private CA in
   `BMC_CA_FILE`. Every virtual-media target needs `BMnn_VMEDIA` (`make discover` prints it).
 - **Nothing is cached.** Configs are re-rendered and the ISO rebuilt on every run.
 - **ssh host keys** of the nodes are checked once the install is complete, against
@@ -41,13 +41,15 @@ For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behin
 | `CONFIRM=yes` | destructive and power targets | go ahead |
 | `FORCE=yes` | `storage-wipe` | also wipe disks that are in use by the kernel or carry LVM, Ceph, MD RAID or DRBD signatures |
 | `KEEP_ISO=yes` | `wait` | do not remove the published ISO after install-complete |
-| `EXAMPLE=<name>` | `init` | `sno`, `tnf`, `tna`, `compact`, `ha-workers` |
+| `EXAMPLE=<name>` | `init` | `sno`, `tnf`, `tna`, `compact`, `standard` |
 | `CLIENTS="..."` | `clients` | what to download, e.g. `"ocp butane yq oc-mirror"` |
 | `BMC=<address>` | `discover` | a BMC that is not in the env file yet |
 | `NIC1= NIC2= DISK= DATA= LIST=yes` | `discover`, `discover-live`, `discover-live-gather` | answers given up front instead of prompts |
 | `ID= NAME= ROLE= PROTOCOL=` | `discover` | identity for a BMC that has no host block yet; `auto`, `redfish` or `ipmi` |
+| `RF_PROBE_TIMEOUT=30` | `discover` | seconds to wait for the Redfish service root before giving up (retried once on a timeout). With `PROTOCOL=auto`, only a bare host with no port falls back to IPMI |
 | `KEEP=yes` | `discover-live` | leave the node running the live ISO |
 | `LIVE_LAYOUT= LIVE_IP= LIVE_SSH_HOST= LIVE_SSH_PORT= LIVE_TIMEOUT=` | `discover-live*` | discovery-only network overrides |
+| `LIVE_PASSWORD=yes` | `discover-live`, `discover-live-iso` | prompt for a console password for user `core` on the discovery ISO, to debug a node that boots but cannot be reached; only the hash is stored, in the ISO |
 | `LLDP_WAIT= PROBE_VLANS= LACP_PROBE=no` | `discover-live-gather` | how long to listen, VLANs to ask for, skip the LACP probe |
 
 Any variable of the env file can also be overridden on the command line for one run, for
@@ -88,6 +90,15 @@ Needs `BMnn_MAC_1` (and `_MAC_2` for bonds) and `BMnn_IP`, which stage 1 and you
 
 ```sh
 make discover-live NODE=master1 CONFIRM=yes     # build ISO, boot via BMC, collect, power off
+```
+
+The BMC boot needs `ISO_PUBLISH_DIR` and `ISO_URL` (the BMC fetches the ISO over http from a web
+server you run; the discovery ISO is published next to `ISO_URL`). Without a web server:
+
+```sh
+make discover-live-iso NODE=master1             # boot the printed ISO file by hand (USB, BMC console)
+make discover-live-gather NODE=master1          # collect once it is up
+make discover-live-finish NODE=master1 CONFIRM=yes
 ```
 
 It adds what no BMC knows: kernel interface names, observed `/dev/disk/by-id` paths, whether

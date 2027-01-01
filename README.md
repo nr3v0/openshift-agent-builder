@@ -17,7 +17,7 @@ New here? Go to [QUICKSTART.md](QUICKSTART.md). Looking for a particular target?
 
 | Area | Choices |
 |---|---|
-| Topology (`TOPOLOGY`) | `sno` single node · `tnf` two-node with fencing · `tna` two-node with arbiter · `compact` three nodes · `ha` control plane plus workers |
+| Topology (`TOPOLOGY`) | `sno` single node · `tnf` two-node with fencing · `tna` two-node with arbiter · `compact` three nodes · `standard` control plane plus workers (the default) |
 | Host networking (`NET_LAYOUT`) | `bond-lacp-vlan` · `bond` · `slb-vlan` (OVS balance-slb) · `single-static` · `single-static-vlan` · `single-dhcp`, selectable per host |
 | Hardware discovery | from the BMC (Redfish, iLO, iDRAC, IPMI): MACs, disks, virtual media · from a RHCOS live boot with static networking: interface names, by-id disks, LLDP, LACP negotiation, VLANs per port, gateway/MTU/DNS proof, saved as a Markdown report |
 | Boot delivery | ISO copied to a web directory · Redfish virtual media · PXE artifacts · ISO with a console password for debugging |
@@ -68,7 +68,7 @@ the Makefile sees, without reading a secret.
 Makefile                 target graph and order of operations; logic is in scripts/
 defaults.mk              tool defaults, read by the Makefile and by the scripts
 cluster.env.example      reference for every variable
-examples/                working env files: sno, tnf, tna, compact, ha-workers
+examples/                working env files: sno, tnf, tna, compact, standard
 secrets.env.example      BMC credentials (the real secrets.env is gitignored)
 templates/
   install-config.yaml.tpl, agent-config.yaml.tpl   the parts every cluster shares

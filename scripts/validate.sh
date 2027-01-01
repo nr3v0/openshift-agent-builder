@@ -20,7 +20,7 @@ bad() { echo "❗$*"; rc=1; }
 if grep -nE '^[A-Za-z0-9_]+[[:space:]]*[:?+]?=.*([[:space:]]+#.*|[[:space:]]+)$' "$envfile"; then
   bad "$envfile: the lines above end in blanks or a trailing comment - Make keeps them in the value. Put comments on their own line"
 fi
-for v in CLUSTER_NAME BASE_DOMAIN TOPOLOGY RELEASE_VERSION NET_LAYOUT AGENT_RENDEZVOUS_IP PULL_SECRET_FILE SSH_PUB_KEY_FILE; do
+for v in CLUSTER_NAME BASE_DOMAIN RELEASE_VERSION NET_LAYOUT AGENT_RENDEZVOUS_IP PULL_SECRET_FILE SSH_PUB_KEY_FILE; do
   [ -n "${!v:-}" ] || bad "$v is not set in $envfile"
 done
 
@@ -39,6 +39,8 @@ for v in AGENT_RENDEZVOUS_IP GATEWAY NAMESERVERS VIP_API VIP_INGRESS DNS_API_IP 
 shape MACHINE_VLAN '^[0-9]{1,4}$' "a VLAN id"
 shape MACHINE_MTU '^[0-9]{3,4}$' "an MTU"
 shape MACHINE_PREFIX '^[0-9]{1,2}$' "a prefix length"
+# true|false; Enabled|Disabled are still accepted from env files written before the change
+shape BMC_CERT_VERIFICATION '^(true|True|TRUE|false|False|FALSE|Enabled|Disabled)$' "true or false"
 ids=$(host_ids | xargs)
 [ -n "$ids" ] || bad "no BMnn_HOSTNAME block in $envfile"
 for id in $ids; do

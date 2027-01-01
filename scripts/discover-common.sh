@@ -110,8 +110,9 @@ if [ "$n_disks" -gt 0 ]; then
 fi
 
 #---- print ---------------------------------------------------------------------------------------
-verify="$BMC_CERT_VERIFICATION"   # default from defaults.mk
-insecure=true; [ "$verify" != Enabled ] || insecure=false
+verify=$(bmc_verify) || exit 1    # true|false, default from defaults.mk
+insecure=true; [ "$verify" != true ] || insecure=false
+fencing_verify=Disabled; [ "$verify" != true ] || fencing_verify=Enabled
 out="${TMP_DIR:-$ROOT/tmp}/discover"; mkdir -p "$out"
 # What a BMC or a disk reports ends up in a file that Make includes. Keep only the characters such
 # values legitimately have, so nothing in them can be read as Make syntax.
@@ -185,7 +186,7 @@ hints() { # hints <indent>
     echo "  address: $bmc_address"
     echo "  username: <BMC_USER>"
     echo "  password: <BMC_PASS>"
-    echo "  certificateVerification: $verify"
+    echo "  certificateVerification: $fencing_verify"
   fi
 } > "$out/$hostname.install-config.yaml"
 

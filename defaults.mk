@@ -2,13 +2,14 @@
 # the same lines, so a script run by hand and a make target agree. These describe how the builder
 # behaves, not your site: override any of them in cluster.env.
 # Format: NAME ?= value, one per line, no Make functions (lib.sh does not expand them).
+TOPOLOGY ?= standard
 RELEASE_CHANNEL ?= stable
 ARCHITECTURE ?= amd64
 BUTANE_SPEC ?= 4.20.0
 STORAGE ?= none
 DAY2 ?= nmstate storage registry gitops
 SLB_PIVOT ?= day2
-BMC_CERT_VERIFICATION ?= Enabled
+BMC_CERT_VERIFICATION ?= true
 REGISTRY_STORAGE ?= pvc
 REGISTRY_SIZE ?= 100Gi
 REGISTRY_REPLICAS ?= 2

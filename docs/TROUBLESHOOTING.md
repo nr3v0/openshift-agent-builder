@@ -55,7 +55,7 @@ power on. Some also reject `BootSourceOverrideMode`; leave `BOOT_MODE` unset.
 
 **Every `make bmc-*` or `make discover` fails with "the BMC's certificate was not accepted"**
 BMC certificates are verified by default and a BMC ships with a self-signed one. Set
-`BMC_CERT_VERIFICATION=Disabled` in the env file (the same setting the fencing credentials get),
+`BMC_CERT_VERIFICATION=false` in the env file (the same setting the fencing credentials get),
 or point `BMC_CA_FILE` at the CA that signed the BMC's certificate.
 
 **`redfish: BMnn_VMEDIA is not set`**

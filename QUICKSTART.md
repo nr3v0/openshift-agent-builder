@@ -68,11 +68,22 @@ make discover BMC=<bmc address>
 To have the machine itself confirm it before you install (interface names, disk paths, whether
 the switch ports do LACP and carry your VLAN, whether the gateway answers), boot it once from a
 live ISO. No DHCP needed; a report is saved under `tmp/<cluster>/discover/`. It needs
-`openshift-install`, so fetch the tools first:
+`openshift-install`, so fetch the tools first. The BMC downloads the ISO over http, so it also
+needs a web server the BMC can reach: set `ISO_PUBLISH_DIR` (a directory that server serves) and
+`ISO_URL` (the agent ISO's URL in it) in `cluster.env`, or the command stops before building
+anything ([docs/DISCOVERY.md](docs/DISCOVERY.md#serving-the-iso-to-the-bmc)):
 
 ```sh
 make clients
 make discover-live NODE=sno CONFIRM=yes
+```
+
+No web server? Build the ISO, boot it yourself (USB stick or the BMC's console), then collect:
+
+```sh
+make discover-live-iso NODE=sno
+make discover-live-gather NODE=sno
+make discover-live-finish NODE=sno CONFIRM=yes
 ```
 
 Rules of the file: Make syntax, no quotes, comments on their own line. Every variable is described
@@ -150,7 +161,7 @@ Start from the matching example; the flow is the same.
 | | `make init EXAMPLE=` | What changes |
 |---|---|---|
 | Compact, 3 nodes | `compact` | three `BMnn` blocks, `VIP_API` and `VIP_INGRESS`, DNS for `api`/`api-int` to the API VIP and `*.apps` to the ingress VIP. The example uses the `slb-vlan` layout: read [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md) first or change `NET_LAYOUT` |
-| Control plane + workers | `ha-workers` | `BMnn_ROLE=worker` on the workers. The example also shows DHCP, PXE and a mirror registry; delete what you do not use |
+| Control plane + workers | `standard` | `BMnn_ROLE=worker` on the workers. The example also shows DHCP, PXE and a mirror registry; delete what you do not use |
 | Two-node with arbiter | `tna` | two masters and one `BMnn_ROLE=arbiter` (a small third machine that only runs etcd and a few control-plane pods) |
 | Two-node with fencing | `tnf` | two masters, each with `BMnn_BMC_ADDRESS`; BMC credentials in `secrets.env` are **required**, the cluster uses them to power-fence the peer. After install: `make tnf-status fencing-status`, and `make fencing-test NODE=<name> CONFIRM=yes` before you trust it |
 

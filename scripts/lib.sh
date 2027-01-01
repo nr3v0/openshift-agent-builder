@@ -201,20 +201,30 @@ bmc_split() {
   fi
 }
 
-# bmc_tls - curl options for the BMC's certificate, into the array BMC_TLS.
-#   BMC_CERT_VERIFICATION=Enabled   verify it (against BMC_CA_FILE when set, else the system CAs)
-#   BMC_CERT_VERIFICATION=Disabled  accept any certificate (self-signed BMCs)
-bmc_tls() {
-  BMC_TLS=()
-  case "${BMC_CERT_VERIFICATION:-Enabled}" in
-    Disabled) BMC_TLS=(-k) ;;
-    Enabled) if [ -n "${BMC_CA_FILE:-}" ]; then
-               [ -r "$BMC_CA_FILE" ] || die "BMC_CA_FILE $BMC_CA_FILE is not readable"
-               BMC_TLS=(--cacert "$BMC_CA_FILE"); fi ;;
-    *) die "BMC_CERT_VERIFICATION must be Enabled or Disabled, not ${BMC_CERT_VERIFICATION}" ;;
+# bmc_verify - BMC_CERT_VERIFICATION as true or false. The installer's fencing field wants
+# Enabled/Disabled; render-install-config.sh maps to that. Enabled/Disabled are still read here,
+# so an env file written before the change keeps working.
+bmc_verify() {
+  case "${BMC_CERT_VERIFICATION:-true}" in
+    true|True|TRUE|Enabled) echo true ;;
+    false|False|FALSE|Disabled) echo false ;;
+    *) die "BMC_CERT_VERIFICATION must be true or false, not ${BMC_CERT_VERIFICATION}" ;;
   esac
 }
-BMC_TLS_HINT="the BMC's certificate was not accepted: set BMC_CA_FILE to the CA that signed it, or BMC_CERT_VERIFICATION=Disabled for a self-signed BMC"
+
+# bmc_tls - curl options for the BMC's certificate, into the array BMC_TLS.
+#   BMC_CERT_VERIFICATION=true   verify it (against BMC_CA_FILE when set, else the system CAs)
+#   BMC_CERT_VERIFICATION=false  accept any certificate (self-signed BMCs)
+bmc_tls() {
+  local v; v=$(bmc_verify) || exit 1
+  BMC_TLS=()
+  if [ "$v" = false ]; then BMC_TLS=(-k)
+  elif [ -n "${BMC_CA_FILE:-}" ]; then
+    [ -r "$BMC_CA_FILE" ] || die "BMC_CA_FILE $BMC_CA_FILE is not readable"
+    BMC_TLS=(--cacert "$BMC_CA_FILE")
+  fi
+}
+BMC_TLS_HINT="the BMC's certificate was not accepted: set BMC_CA_FILE to the CA that signed it, or BMC_CERT_VERIFICATION=false for a self-signed BMC"
 
 # bmc_why - one line saying why the last bmc_curl got no answer (curl's message, and for a
 # certificate problem what to do about it)

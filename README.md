@@ -83,6 +83,7 @@ postinstall/             day-2 baseline, numbered in apply order
 docs/                    why it is built and ordered this way
 README.md QUICKSTART.md USAGE.md   overview, first cluster step by step, every target
 FINDINGS.md TODO.md      what reviews found and what was done; what is open or untested
+BRANCH_OR_BUNDLE.md      handing a tagged version or a tarball to someone to test
 bin/ ocp/ tmp/           generated; gitignored
 ```
 
@@ -119,6 +120,7 @@ your per-cluster clone.
 | [docs/DAY2.md](docs/DAY2.md) | What does each day-2 target do, and what is left to GitOps? |
 | [docs/DISCONNECTED.md](docs/DISCONNECTED.md) | How do I install from a mirror registry? |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | It did not work. Now what? |
+| [BRANCH_OR_BUNDLE.md](BRANCH_OR_BUNDLE.md) | How do I hand a fixed version to someone to test: a tagged clone or a tarball? |
 
 ## Safety rails
 

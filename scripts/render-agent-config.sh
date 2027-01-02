@@ -7,6 +7,7 @@
 # neither loop nor omit a key:
 #   NTP_SERVERS              space-separated -> additionalNTPSources (omitted when empty)
 #   NAMESERVERS              space-separated -> dns-resolver.config.server of every static host
+#   BMnn_NAMESERVERS         the same for one host (nodes in different networks, each with its own resolver)
 #   SEARCH_DOMAINS           space-separated -> dns-resolver.config.search (omitted when empty)
 #   MINIMAL_ISO              true|false      -> minimalISO (omitted when empty)
 #   BOOT_ARTIFACTS_BASE_URL  -> bootArtifactsBaseURL (PXE only, omitted when empty)
@@ -31,13 +32,16 @@ list="$YQ_LIST"
 
 if [ -n "$NTP_SERVERS" ]; then yq -i ".additionalNTPSources = (strenv(NTP_SERVERS) | $list)" "$out"; fi
 
-if [ "$(yq '[.hosts[] | select(.networkConfig | has("dns-resolver"))] | length' "$out")" -gt 0 ]; then
-  [ -n "$NAMESERVERS" ] || die "render-agent-config: NAMESERVERS is not set (needed by every static network layout)"
-  yq -i "(.hosts[].networkConfig | select(has(\"dns-resolver\")) | .[\"dns-resolver\"].config.server) = (strenv(NAMESERVERS) | $list)" "$out"
+for id in $(host_ids); do
+  h=$(hv "$id" HOSTNAME)
+  [ "$(H="$h" yq '[.hosts[] | select(.hostname == strenv(H)) | .networkConfig | select(has("dns-resolver"))] | length' "$out")" -gt 0 ] || continue
+  ns=$(host_nameservers "$id")
+  [ -n "$ns" ] || die "render-agent-config: NAMESERVERS (or ${id}_NAMESERVERS) is not set (needed by every static network layout)"
+  H="$h" NS="$ns" yq -i "(.hosts[] | select(.hostname == strenv(H)) | .networkConfig.[\"dns-resolver\"].config.server) = (strenv(NS) | $list)" "$out"
   if [ -n "$SEARCH_DOMAINS" ]; then
-    yq -i "(.hosts[].networkConfig | select(has(\"dns-resolver\")) | .[\"dns-resolver\"].config.search) = (strenv(SEARCH_DOMAINS) | $list)" "$out"
+    H="$h" yq -i "(.hosts[] | select(.hostname == strenv(H)) | .networkConfig.[\"dns-resolver\"].config.search) = (strenv(SEARCH_DOMAINS) | $list)" "$out"
   fi
-fi
+done
 
 # NICs whose segmentation offload hangs the transmitter (Realtek RTL8168h on r8169; docs/NETWORK-LAYOUTS.md).
 # nmstate writes this into the NetworkManager profile, so it holds on the ISO and on the installed node.

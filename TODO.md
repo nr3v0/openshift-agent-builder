@@ -39,6 +39,7 @@ built yet.
 | T19 | `make mtu-check MEMBERS=yes` on an OVS balance-slb bond and on the install-time active-backup bond, including a member whose path is dead | nodes on a bond |
 | T20 | `make wipe-root`: the firmware falls through to the virtual CD at the next start | a node that may be reinstalled |
 | T21 | `make cluster` end to end, a resume after a failed stage, and `NODE=all` on the BMC targets | an install |
+| T22 | Nodes in different networks with `LOAD_BALANCER=UserManaged` (L17-L20): an install, the balance-slb pivot with per-node VLANs, `make node-labels`, `make mtu-check` with per-node gateways, `discover-live` on a node with its own VLAN | an install behind an external load balancer |
 | T7 | `NIC_UNUSED`; `NIC_TSO_SG_OFF` at MTU 1500 | hardware with spare ports; a cluster at MTU 1500 |
 | T8 | two-node with arbiter beyond config validation; `SLB_PIVOT=day0`; `STORAGE=odf` | an install |
 | T9 | PXE boot end to end; `make iso-password` against a 5.0 ISO | a test machine |

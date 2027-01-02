@@ -56,6 +56,30 @@ hv() { local v="${1}_${2}"; printf '%s' "${!v:-}"; }
 host_role()   { local r; r=$(hv "$1" ROLE); echo "${r:-master}"; }
 host_layout() { local l; l=$(hv "$1" NET_LAYOUT); echo "${l:-${NET_LAYOUT:-}}"; }
 
+# Per-host network values: BMnn_VLAN, BMnn_PREFIX, BMnn_GATEWAY and BMnn_NAMESERVERS replace the
+# cluster-wide MACHINE_VLAN, MACHINE_PREFIX, GATEWAY and NAMESERVERS for one host, so nodes can sit
+# in different networks (one VLAN and subnet per site or zone). Unset, the cluster-wide value holds.
+host_vlan()        { local v; v=$(hv "$1" VLAN);        echo "${v:-${MACHINE_VLAN:-}}"; }
+host_prefix()      { local v; v=$(hv "$1" PREFIX);      echo "${v:-${MACHINE_PREFIX:-}}"; }
+host_gateway()     { local v; v=$(hv "$1" GATEWAY);     echo "${v:-${GATEWAY:-}}"; }
+host_nameservers() { local v; v=$(hv "$1" NAMESERVERS); echo "${v:-${NAMESERVERS:-}}"; }
+
+# ip_in_cidr <ipv4> <cidr> - true when the address is inside the network
+ip_in_cidr() {
+  local a b c d n ip net mask
+  IFS=. read -r a b c d <<<"$1"; ip=$(( (a << 24) | (b << 16) | (c << 8) | d ))
+  n=${2#*/}; IFS=. read -r a b c d <<<"${2%/*}"; net=$(( (a << 24) | (b << 16) | (c << 8) | d ))
+  mask=$(( n == 0 ? 0 : (0xffffffff << (32 - n)) & 0xffffffff ))
+  [ $(( ip & mask )) -eq $(( net & mask )) ]
+}
+# user_lb - true when the cluster is installed behind a load balancer you run (LOAD_BALANCER=UserManaged)
+user_lb() {
+  case "${LOAD_BALANCER:-ClusterManaged}" in
+    UserManaged) return 0 ;; ClusterManaged) return 1 ;;
+    *) die "LOAD_BALANCER must be ClusterManaged or UserManaged, not ${LOAD_BALANCER}" ;;
+  esac
+}
+
 # host_fqdn BM01 - the node's full name: BMnn_HOSTNAME when it already has a domain, otherwise
 # <hostname>.<NODE_DOMAIN>, which defaults to the cluster domain
 host_fqdn() {

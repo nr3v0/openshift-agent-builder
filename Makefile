@@ -132,6 +132,7 @@ NEXT_mtu-check = make nic-check
 NEXT_nic-check = make smoke-test (installed cluster), or carry on with the install: make wait
 NEXT_dns-check = make validate-manifests
 NEXT_configs = make validate-manifests
+NEXT_node-labels = make status
 NEXT_validate-manifests = make cluster CONFIRM=yes (the whole run), or step by step: make install
 NEXT_backup-ocp-folder = make agent-image
 NEXT_prepare = make agent-image
@@ -205,7 +206,7 @@ unexport DISCOVER_ANSWERS newline require_confirm require_node require_topology 
 	bmc-media-status bmc-media-insert bmc-media-eject bmc-boot-iso tnf-status fencing-status fencing-test \
 	day2 nmstate storage storage-wipe-check storage-wipe storage-status registry virt auth-htpasswd cluster-admins gitops \
 	slb-machineconfig slb-pivot slb-rollout slb-check mtu-check nic-check smoke-test mirror-config mirror mirror-apply update-pull-secret \
-	generate-password clean node-check wipe-root cluster check-next FORCE
+	generate-password clean node-check wipe-root cluster check-next node-labels FORCE
 
 default: help
 
@@ -224,7 +225,7 @@ init:
 ## Show configuration (no secret values are read or printed)
 showconfig: p-CLUSTER_NAME p-BASE_DOMAIN p-TOPOLOGY p-PLATFORM p-RELEASE_CHANNEL p-RELEASE_VERSION p-ENVFILE p-SECRETS_FILE \
 	p-TMP_DIR p-OCP_DIR p-KUBECONFIG p-MACHINE_NETWORK_CIDR p-MACHINE_VLAN p-MACHINE_MTU p-CLUSTER_NETWORK_MTU \
-	p-GATEWAY p-NAMESERVERS p-NTP_SERVERS p-VIP_API p-VIP_INGRESS p-DNS_API_IP p-DNS_INGRESS_IP p-AGENT_RENDEZVOUS_IP p-NET_LAYOUT \
+	p-GATEWAY p-NAMESERVERS p-NTP_SERVERS p-VIP_API p-VIP_INGRESS p-LOAD_BALANCER p-DNS_API_IP p-DNS_INGRESS_IP p-AGENT_RENDEZVOUS_IP p-NET_LAYOUT \
 	p-DAY0_MANIFESTS p-STORAGE p-DAY2 p-MIRROR_REGISTRY p-ISO_PUBLISH_DIR p-ISO_URL p-PXE_PUBLISH_DIR \
 	p-PULL_SECRET_FILE p-SSH_PUB_KEY_FILE p-CA_TRUST_BUNDLE_FILE p-GITOPS_REPO_URL p-NODE_IDS
 	@$(foreach id,$(NODE_IDS),echo '$(id): $($(id)_HOSTNAME) role=$(or $($(id)_ROLE),master) layout=$(or $($(id)_NET_LAYOUT),$(NET_LAYOUT)) ip=$(or $($(id)_IP),dhcp) mac=$($(id)_MAC_1)$(if $($(id)_MAC_2),$(comma)$($(id)_MAC_2)) bmc=$(or $($(id)_BMC_ADDRESS),-) data=$(or $($(id)_DATA_DEVICES),-)';)
@@ -293,6 +294,10 @@ validate-manifests: configs
 	@rm -rf $(TMP_DIR)/validate && mkdir -p $(TMP_DIR)/validate && \
 	cp -p $(TMP_DIR)/ocp/install-config.yaml $(TMP_DIR)/ocp/agent-config.yaml $(TMP_DIR)/validate/
 	openshift-install --dir=$(TMP_DIR)/validate agent create cluster-manifests
+	@if [ "$(LOAD_BALANCER)" = UserManaged ]; then $(SCRIPTS)/aci-loadbalancer.sh $(TMP_DIR)/validate && \
+	  openshift-install --dir=$(TMP_DIR)/validate --log-level=warn agent create cluster-manifests && \
+	  [ "$$(yq '.spec.loadBalancer.type' $(TMP_DIR)/validate/cluster-manifests/agent-cluster-install.yaml)" = UserManaged ] && \
+	  echo "✓ the installer kept loadBalancer.type UserManaged when it read the manifests back"; fi
 	@echo "✓ openshift-install accepted the configs ($(TMP_DIR)/validate/cluster-manifests)"
 	$(next)
 
@@ -335,7 +340,9 @@ day0-manifests:
 ## Build the agent ISO from freshly rendered configs (always rebuilt, so it can never be stale)
 agent-image: prepare
 	@rm -f $(AGENT_IMAGE)
+	@$(SCRIPTS)/aci-loadbalancer.sh $(OCP_DIR)
 	openshift-install --dir=$(OCP_DIR) --log-level=info agent create image
+	@$(SCRIPTS)/iso-check.sh $(AGENT_IMAGE)
 	@ls -l $(AGENT_IMAGE)
 	$(next)
 
@@ -359,6 +366,7 @@ iso-password:
 ## Build PXE boot artifacts and copy them to PXE_PUBLISH_DIR (served at BOOT_ARTIFACTS_BASE_URL)
 agent-pxe: prepare
 	@[ -n "$(BOOT_ARTIFACTS_BASE_URL)" ] || { echo "❗BOOT_ARTIFACTS_BASE_URL is not set"; exit 1; }
+	@$(SCRIPTS)/aci-loadbalancer.sh $(OCP_DIR)
 	openshift-install --dir=$(OCP_DIR) --log-level=info agent create pxe-files
 	@if [ -n "$(PXE_PUBLISH_DIR)" ]; then mkdir -p $(PXE_PUBLISH_DIR) && cp $(OCP_DIR)/boot-artifacts/* $(PXE_PUBLISH_DIR)/ && ls -l $(PXE_PUBLISH_DIR); \
 	else echo "▶ PXE_PUBLISH_DIR is not set: copy $(OCP_DIR)/boot-artifacts/ to where $(BOOT_ARTIFACTS_BASE_URL) is served"; fi
@@ -628,6 +636,11 @@ storage-status:
 ## Image registry on a PVC (REGISTRY_STORAGE_CLASS; default: CephFS when present, else the default StorageClass) or, with REGISTRY_STORAGE=s3, in an S3 bucket
 registry:
 	@$(SCRIPTS)/day2-registry.sh
+	$(next)
+
+## Label each node with its BMnn_LABELS (for example topology.kubernetes.io/zone=az1)
+node-labels:
+	@$(SCRIPTS)/node-labels.sh
 	$(next)
 
 ## Install OpenShift Virtualization (operator + HyperConverged)

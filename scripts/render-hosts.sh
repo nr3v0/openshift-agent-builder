@@ -11,6 +11,8 @@
 #   H_ID H_HOSTNAME H_ROLE                    always
 #   H_IP H_MAC_1 H_MAC_2 H_BMC_ADDRESS        when BMnn_<same> is set
 #   H_NIC_1 H_NIC_2                           BMnn_NIC_n, default eno1 / eno2
+#   H_VLAN H_PREFIX H_GATEWAY                 BMnn_VLAN / _PREFIX / _GATEWAY, else the cluster-wide
+#                                             MACHINE_VLAN / MACHINE_PREFIX / GATEWAY
 #   H_ROOT_HINT                               a whole rootDeviceHints line, first match wins:
 #       BMnn_ROOT_SERIAL -> serialNumber: "<serial>"
 #       BMnn_ROOT_WWN    -> wwn: "<wwn>"
@@ -43,6 +45,10 @@ for id in $(host_ids); do
     val=$(hv "$id" "$f")
     if [ -n "$val" ]; then export "H_${f}=${val}"; fi
   done
+  for f in vlan prefix gateway; do
+    val=$("host_$f" "$id")
+    if [ -n "$val" ]; then export "H_${f^^}=${val}"; fi
+  done
   n1=$(hv "$id" NIC_1); n2=$(hv "$id" NIC_2)
   export H_NIC_1="${n1:-eno1}" H_NIC_2="${n2:-eno2}"
 
@@ -65,7 +71,7 @@ for id in $(host_ids); do
     tpl="$tpl_arg"
   fi
 
-  "$here/render.sh" "$tpl" || die "render-hosts: $id ($(hv "$id" HOSTNAME)) is incomplete for $(basename "$tpl"): H_<NAME> comes from ${id}_<NAME>; H_ROOT_HINT from ${id}_ROOT_SERIAL, _ROOT_WWN or _ROOT_DEVICE"
+  "$here/render.sh" "$tpl" || die "render-hosts: $id ($(hv "$id" HOSTNAME)) is incomplete for $(basename "$tpl"): H_<NAME> comes from ${id}_<NAME> (H_VLAN, H_PREFIX, H_GATEWAY also from MACHINE_VLAN, MACHINE_PREFIX, GATEWAY); H_ROOT_HINT from ${id}_ROOT_SERIAL, _ROOT_WWN or _ROOT_DEVICE"
   n=$((n + 1))
 done
 

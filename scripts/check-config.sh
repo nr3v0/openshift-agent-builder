@@ -66,13 +66,42 @@ if [ -n "${MACHINE_MTU:-}" ]; then
   [ "$n" = 0 ] || fail "$n interface(s) in agent-config have an mtu other than MACHINE_MTU=$MACHINE_MTU"
 fi
 
-# VIPs must be inside the machine network and must not be a node address
+# Every static node address must be inside one of the machine networks, and its gateway on its own
+# subnet: with nodes in different networks a typo here gives a node that installs and then cannot
+# reach the others.
+nets=$(yq '.networking.machineNetwork[].cidr' "$ic" | xargs)
+in_nets() { local n; for n in $nets; do if ip_in_cidr "$1" "$n"; then return 0; fi; done; return 1; }
+while read -r h ip plen gw; do
+  [ -n "$ip" ] || continue
+  in_nets "$ip" || fail "$h: address $ip is in none of the machine networks ($nets)"
+  if [ -n "$gw" ] && [ "$gw" != null ]; then
+    ip_in_cidr "$gw" "$ip/$plen" || fail "$h: gateway $gw is not in the subnet of $ip/$plen"
+  fi
+done < <(yq '.hosts[] | .hostname as $h | (.networkConfig.routes.config[0]."next-hop-address" // "null") as $g
+  | .networkConfig.interfaces[] | select(.ipv4.address) | [$h, .ipv4.address[0].ip, .ipv4.address[0]."prefix-length", $g] | join(" ")' "$ac")
+
+# VIPs must not be a node address. With the cluster's own load balancer they are two different free
+# addresses in the (first) machine network. With a load balancer you run (loadBalancer.type
+# UserManaged) they are that balancer's address: both may be the same, and the install service
+# on the node still wants each one inside a machine network (assisted-service
+# VerifyVipWithMachineNetworkList), so the balancer's network is listed in MACHINE_NETWORK_CIDR.
+lb=$(yq '.platform.baremetal.loadBalancer.type // "ClusterManaged"' "$ic")
 for vip in $(yq '.platform.baremetal.apiVIPs[]?, .platform.baremetal.ingressVIPs[]?' "$ic"); do
   if yq '.hosts[].networkConfig.interfaces[].ipv4.address[]?.ip' "$ac" | grep -qxF "$vip"; then fail "VIP $vip is also a node address"; fi
+  if ! in_nets "$vip"; then
+    if [ "$lb" = UserManaged ]; then
+      fail "VIP $vip (your load balancer) is in none of the machine networks ($nets): add the load balancer's network to MACHINE_NETWORK_CIDR, or the install stops at 'api vip ... does not belong to machine-network-cidr'"
+    else
+      fail "VIP $vip is in none of the machine networks ($nets)"
+    fi
+  fi
 done
-if [ "$(yq '.platform.baremetal.apiVIPs[0] // ""' "$ic")" != "" ] && \
+if [ "$lb" != UserManaged ] && [ "$(yq '.platform.baremetal.apiVIPs[0] // ""' "$ic")" != "" ] && \
    [ "$(yq '.platform.baremetal.apiVIPs[0]' "$ic")" = "$(yq '.platform.baremetal.ingressVIPs[0]' "$ic")" ]; then
-  fail "VIP_API and VIP_INGRESS are the same address"
+  fail "VIP_API and VIP_INGRESS are the same address (allowed only with LOAD_BALANCER=UserManaged)"
+fi
+if [ "$lb" != UserManaged ] && [ "$(yq '.platform | has("baremetal")' "$ic")" = true ] && [ "$(wc -w <<<"$nets")" -gt 1 ]; then
+  echo "⚠  several machine networks with the cluster's own load balancer: its VIPs cannot move between subnets, so every control-plane node must be in the VIPs' network (or set LOAD_BALANCER=UserManaged)" >&2
 fi
 
 # two-node with fencing: one credential per master, names matching, nothing empty

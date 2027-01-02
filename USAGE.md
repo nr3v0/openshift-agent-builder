@@ -241,6 +241,7 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 | `make storage-wipe CONFIRM=yes` | wipes the `BMnn_DATA_DEVICES` disks, all nodes or `NODE=x`. Refuses mounted disks always, and disks in use or with LVM, Ceph, MD RAID or DRBD signatures unless `FORCE=yes` | disks you mean to lose |
 | `make registry` | image registry on a PVC, or in an S3 bucket with `REGISTRY_STORAGE=s3` | PVC: a StorageClass (`REGISTRY_STORAGE_CLASS`; default CephFS when present, else the cluster's default), `REGISTRY_ACCESS_MODE`, `REGISTRY_SIZE`. S3: `S3_ENDPOINT`, `S3_BUCKET_NAME`, optional `S3_REGION`, `S3_CA_FILE`, `REGISTRY_REPLICAS`; `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `secrets.env` |
 | `make smoke-test` | proves storage and registry by using them: a PVC on the default StorageClass that a pod writes to, an image built and pushed, then pulled and run on every other node; one throwaway namespace, removed afterwards | `SMOKE_IMAGE` (default `registry.access.redhat.com/ubi9/ubi-minimal`), `SMOKE_TIMEOUT` (300), `SMOKE_KEEP=1` |
+| `make node-labels` | labels each node with its `BMnn_LABELS` (for example `topology.kubernetes.io/zone=az1`); `--overwrite`, never removes a label | `BMnn_LABELS` |
 | `make virt` | OpenShift Virtualization | |
 | `make auth-htpasswd` | htpasswd identity provider | `HTPASSWD_FILE` |
 | `make cluster-admins` | group `cluster-admins` bound to `cluster-admin` | `CLUSTER_ADMIN_USERS` |
@@ -256,6 +257,8 @@ piece is also a target of its own. Details: [docs/DAY2.md](docs/DAY2.md).
 | `make slb-check` | verifies on every node that both bond members are real NICs, that they and `br-ex` carry `MACHINE_MTU`, and that `br-ex` has the node address |
 
 `NIC_UNUSED` (space-separated interface names, or `BMnn_NIC_UNUSED` for one host) gives spare NICs a profile with no addressing and `MACHINE_MTU` (a cabled port at 1500 on a jumbo-frame network counts every jumbo frame as an error, and ODF alerts on any interface under 9000; list the BMC's virtual USB network card too), so NetworkManager does not take a DHCP lease on them when they get link.
+
+**Nodes in different networks** (`BMnn_VLAN`, `BMnn_PREFIX`, `BMnn_GATEWAY`, `BMnn_NAMESERVERS`, a list in `MACHINE_NETWORK_CIDR`) and **`LOAD_BALANCER=UserManaged`** (platform `baremetal` behind a load balancer you run; `make agent-image` then patches the cluster manifests and checks the ISO, `scripts/aci-loadbalancer.sh` and `scripts/iso-check.sh`): see "Nodes in different networks" in [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md).
 
 `NIC_TSO_SG_OFF` (space-separated interface names) turns TSO and scatter-gather off on those NICs in the install config and the pivot; see "NIC offload quirks" in [docs/NETWORK-LAYOUTS.md](docs/NETWORK-LAYOUTS.md).
 

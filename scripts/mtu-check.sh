@@ -49,13 +49,13 @@ echo finished
 REMOTE
 )
 
-addrs=(); names=()
+addrs=(); names=(); gws=()
 for id in $(host_ids); do
-  addrs+=("$(host_addr "$id")"); names+=("$(host_short "$id")")
+  addrs+=("$(host_addr "$id")"); names+=("$(host_short "$id")"); gws+=("$(host_gateway "$id")")
 done
 rc=0
 for i in "${!addrs[@]}"; do
-  targets="${GATEWAY:-}"
+  targets="${gws[$i]}"   # the node's own gateway (BMnn_GATEWAY, else GATEWAY)
   for j in "${!addrs[@]}"; do [ "$i" = "$j" ] || targets="$targets ${addrs[$j]}"; done
   if [ "${MEMBERS:-}" = yes ]; then
     # detached (setsid) with its output in a file; read the file until the run says "finished"

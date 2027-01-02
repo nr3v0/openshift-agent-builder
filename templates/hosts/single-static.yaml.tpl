@@ -18,7 +18,7 @@
             dhcp: false
             address:
               - ip: ${H_IP}
-                prefix-length: ${MACHINE_PREFIX}
+                prefix-length: ${H_PREFIX}
           ipv6: { enabled: false }
       dns-resolver:
         config:
@@ -26,6 +26,6 @@
       routes:
         config:
           - destination: 0.0.0.0/0
-            next-hop-address: ${GATEWAY}
+            next-hop-address: ${H_GATEWAY}
             next-hop-interface: ${H_NIC_1}
             table-id: 254

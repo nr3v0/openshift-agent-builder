@@ -64,6 +64,8 @@ hostname=$(hv "$id" HOSTNAME); role=$(host_role "$id")
 layout="${LIVE_LAYOUT:-$(host_layout "$id")}"
 ip="${LIVE_IP:-$(hv "$id" IP)}"
 mac_1=$(hv "$id" MAC_1); mac_2=$(hv "$id" MAC_2)
+# this host's own network where it has one (BMnn_VLAN, _PREFIX, _GATEWAY, _NAMESERVERS)
+MACHINE_VLAN=$(host_vlan "$id"); MACHINE_PREFIX=$(host_prefix "$id"); GATEWAY=$(host_gateway "$id"); NAMESERVERS=$(host_nameservers "$id")
 arch="${ISO_ARCH:-x86_64}"
 root="$ROOT"
 out="${TMP_DIR:-$root/tmp}/discover"; mkdir -p "$out"

@@ -70,7 +70,7 @@ the Makefile sees, without reading a secret.
 Makefile                 target graph and order of operations; logic is in scripts/
 defaults.mk              tool defaults, read by the Makefile and by the scripts
 cluster.env.example      reference for every variable
-examples/                working env files: sno, tnf, tna, compact, standard
+examples/                working env files: sno, tnf, tna, compact, compact-multinet, standard
 secrets.env.example      BMC credentials (the real secrets.env is gitignored)
 templates/
   install-config.yaml.tpl, agent-config.yaml.tpl   the parts every cluster shares

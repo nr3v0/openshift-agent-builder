@@ -129,6 +129,19 @@ in the repository and its test is listed in [TODO.md](TODO.md).
 | L15 | bug | A Redfish shim in front of a KVM-over-IP box cannot set a one-time boot device, and the firmware boots the disk first, so `bmc-boot-iso` restarted the old system | no way to make an installed node boot the virtual CD without keystrokes on the console | written, not proven: `make wipe-root` (T20) |
 | L16 | design | A rebuild was about fifteen commands typed one after the other, three of them once per node, with the order kept in the operator's head | only a few targets said what came next; BMC targets took one node; no single entry point | fixed: `▶ next:` on every target with `make check-next`; `NODE=all`; `make cluster` written, not proven end to end (T21) |
 
+## Nodes in different networks, 2027-01-01
+
+From preparing a three-node cluster with one node per routed network behind an external HAProxy.
+Verified against `openshift-install` 5.0.1 and the assisted-service commit it pins
+(`f50c5b20c7e1`); nothing here has been through a real install yet ([TODO.md](TODO.md) T22).
+
+| ID | Kind | Lesson | Gap here | Status |
+|---|---|---|---|---|
+| L17 | design | Every network value was cluster-wide (`MACHINE_VLAN`, `MACHINE_PREFIX`, `GATEWAY`, `NAMESERVERS`, one `MACHINE_NETWORK_CIDR`), in the host templates, the balance-slb pivot, `mtu-check` and `discover-live` | `BMnn_VLAN`, `BMnn_PREFIX`, `BMnn_GATEWAY`, `BMnn_NAMESERVERS` replace them per node; `MACHINE_NETWORK_CIDR` takes a list; `check-config.sh` checks addresses against the networks and gateways against subnets | written; rendered and accepted by the installer, not installed |
+| L18 | bug (installer) | `openshift-install agent` 5.0 accepts `platform.baremetal.loadBalancer.type: UserManaged` and drops it: the AgentClusterInstall gets the VIPs but no `spec.loadBalancer` (issue 10108, fixed in 5.1 by PR 10558). The node then registers a cluster with its own load balancer. Managed VIPs outside the first machine network are rejected by the installer, so there is no way to several networks without this | `LOAD_BALANCER=UserManaged`; `scripts/aci-loadbalancer.sh` creates the cluster manifests, sets the field, and `agent create image` reads them back (it keeps the field; host hints, roles and extra manifests survive, checked in the ISO); `scripts/iso-check.sh` refuses an ISO without it | written; proven up to the ISO |
+| L19 | bug (late failure) | With a user-managed load balancer the install service wants each VIP inside one of the machine networks (`VerifyVipWithMachineNetworkList`); the installer does not check it. A balancer in its own network passes the ISO build and fails on the node | the balancer's network is listed in `MACHINE_NETWORK_CIDR`; `check-config.sh` fails otherwise, and allows `VIP_API` = `VIP_INGRESS` only for `UserManaged` | written; not installed |
+| L20 | gap | Nothing labelled nodes, and zones are the point of separate networks | `BMnn_LABELS`, `make node-labels` | written; not run against a cluster |
+
 ## Testing a clone, 2026-12-16
 
 Found while testing a clone at `v0.1.0`; pulled back here.

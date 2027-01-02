@@ -28,7 +28,7 @@ TEMPLATE_DIR="${TEMPLATE_DIR:-$here/../templates}"
 out="${1:?usage: gen-slb-machineconfig.sh <output dir>}"
 mkdir -p "$out"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-export NAMESERVERS="${NAMESERVERS:?NAMESERVERS is not set}" SEARCH_DOMAINS="${SEARCH_DOMAINS:-}"
+export SEARCH_DOMAINS="${SEARCH_DOMAINS:-}"
 list="$YQ_LIST"
 
 n=0
@@ -39,9 +39,12 @@ for id in $(host_ids); do
   done
   role=$(host_role "$id"); short=$(hv "$id" HOSTNAME); short=${short%%.*}
   mkdir -p "$work/$role"; f="$work/$role/$short.yml"
+  ns=$(host_nameservers "$id"); [ -n "$ns" ] || die "gen-slb: NAMESERVERS (or ${id}_NAMESERVERS) is not set"
+  # BMnn_VLAN / _PREFIX / _GATEWAY: a node in its own network keeps it after the pivot
   H_IP=$(hv "$id" IP) H_NIC_1=$(hv "$id" NIC_1) H_NIC_2=$(hv "$id" NIC_2) \
+  H_VLAN=$(host_vlan "$id") H_PREFIX=$(host_prefix "$id") H_GATEWAY=$(host_gateway "$id") \
     "$here/render.sh" "$TEMPLATE_DIR/nmstate-balance-slb.yml.tpl" > "$f"
-  yq -i ".[\"dns-resolver\"].config.server = (strenv(NAMESERVERS) | $list)" "$f"
+  NS="$ns" yq -i ".[\"dns-resolver\"].config.server = (strenv(NS) | $list)" "$f"
   if [ -n "$SEARCH_DOMAINS" ]; then yq -i ".[\"dns-resolver\"].config.search = (strenv(SEARCH_DOMAINS) | $list)" "$f"; fi
   # Same NICs as the install config, but only at the standard MTU. Above 1500 r8169 turns these
   # features off itself and reports them as unchangeable; nmstate then fails verification ("desire 'false',

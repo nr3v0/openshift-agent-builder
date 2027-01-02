@@ -39,13 +39,19 @@ for v in AGENT_RENDEZVOUS_IP GATEWAY NAMESERVERS VIP_API VIP_INGRESS DNS_API_IP 
 shape MACHINE_VLAN '^[0-9]{1,4}$' "a VLAN id"
 shape MACHINE_MTU '^[0-9]{3,4}$' "an MTU"
 shape MACHINE_PREFIX '^[0-9]{1,2}$' "a prefix length"
+shape MACHINE_NETWORK_CIDR '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "a network in CIDR form (several, separated by spaces, when nodes are in different networks)"
+shape LOAD_BALANCER '^(ClusterManaged|UserManaged)$' "ClusterManaged or UserManaged"
 # true|false; Enabled|Disabled are still accepted from env files written before the change
+shape SLB_MEMBER_MATCH '^(name|mac)$' "name or mac"
 shape BMC_CERT_VERIFICATION '^(true|True|TRUE|false|False|FALSE|Enabled|Disabled)$' "true or false"
 ids=$(host_ids | xargs)
 [ -n "$ids" ] || bad "no BMnn_HOSTNAME block in $envfile"
 for id in $ids; do
   shape "${id}_HOSTNAME" "$name_re" "a host name (lower case letters, digits, hyphens)"
   shape "${id}_IP" "$ip_re" "an IPv4 address"
+  shape "${id}_GATEWAY" "$ip_re" "an IPv4 address"; shape "${id}_NAMESERVERS" "$ip_re" "an IPv4 address"
+  shape "${id}_LABELS" '^[A-Za-z0-9._/-]+=[A-Za-z0-9._-]*$' "a key=value node label"
+  shape "${id}_VLAN" '^[0-9]{1,4}$' "a VLAN id"; shape "${id}_PREFIX" '^[0-9]{1,2}$' "a prefix length"
   shape "${id}_MAC_1" "$mac_re" "a MAC address"; shape "${id}_MAC_2" "$mac_re" "a MAC address"
   shape "${id}_NIC_1" '^[A-Za-z0-9._-]{1,15}$' "an interface name"; shape "${id}_NIC_2" '^[A-Za-z0-9._-]{1,15}$' "an interface name"
   shape "${id}_ROLE" '^(master|arbiter|worker)$' "master, arbiter or worker"

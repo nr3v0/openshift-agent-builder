@@ -99,6 +99,14 @@ Wipe the disks. From the debug ISO: `wipefs -af /dev/disk/by-id/...` and
 `sgdisk --zap-all`. Ceph OSD disks additionally need their first megabytes zeroed
 (`scripts/wipe-disk.sh` does all of it).
 
+**The node keeps booting its old system instead of the virtual CD**
+The BMC did not set a one-time boot device (a KVM-over-IP box behind a Redfish shim cannot), and
+the firmware's boot order has the disk first. `make wipe-root NODE=<name> CONFIRM=yes` on the
+running old system clears the disk's boot loader and partition tables and powers the node off;
+with nothing to boot on the disk the firmware moves on to the virtual CD at the next start. After
+the install the disk is bootable again and comes first, so the CD can stay attached until
+`make bmc-media-eject`.
+
 ## Installing
 
 **Small pings pass, but image pulls and API calls hang (`TLS handshake timeout`)**
@@ -201,6 +209,12 @@ file, `make slb-machineconfig`, copy the node's corrected state out of the rende
 and `nmstatectl apply` it on the node; once the node is Ready, `oc apply -f tmp/<cluster>/slb/`
 and reboot the node once more to prove it applies at boot.
 
+**A bond member dropped out after a NIC was moved to another USB port or slot**
+Its kernel name changed (`enp0s20f0u5` became `enp0s20f0u2`, say). `make node-check` shows the
+name the NIC has now. Either correct `BMnn_NIC_x`, or set `SLB_MEMBER_MATCH=mac` so that the name
+no longer matters; then `make slb-machineconfig` and apply. On the node, `nmcli con` shows the
+moved NIC on a `Wired connection N` profile with a DHCP address until the corrected state is applied.
+
 **Bond is up but one member is not a physical NIC**
 `make slb-check` reports it. `BMnn_NIC_x` is misspelled; OVS created an internal port instead.
 Correct the name, re-render, re-apply.
@@ -259,6 +273,21 @@ The NFS server exports the share read-only to the node network. A mount succeeds
 share, so test with `mkdir` on a node. Allow read-write for the machine network on the server.
 
 ## Working on a node
+
+**ssh to a node hangs or ends with `Connection reset by peer`, ping works**
+The path drops full-size packets: the nodes are at a larger MTU than a switch in between passes
+(`make mtu-check` shows it). The default ssh key exchange is a post-quantum hybrid whose reply
+does not fit in one standard packet, so the login never completes, and after a few stalled
+attempts sshd on the node refuses the client for some minutes (`PerSourcePenalties`). A small key
+exchange gets through, as long as the command's output stays small:
+
+```sh
+make node-check NODE_SSH_OPTS="-o KexAlgorithms=curve25519-sha256 -o HostKeyAlgorithms=ssh-ed25519"
+```
+
+Then fix the MTU. `make node-check` also prints the switch port each NIC reports over LLDP: when
+NICs of several hosts report the same port, the switch you see is not the one the nodes are
+plugged into, and the one in between is the place to look.
 
 **Testing on a node changes what monitoring sees.** Tests that run tools on a node, not in a pod,
 leave traces the cluster notices:

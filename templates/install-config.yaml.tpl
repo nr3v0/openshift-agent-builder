@@ -3,7 +3,9 @@
 # Rendered by scripts/render-install-config.sh, which then sets with yq:
 #   controlPlane.replicas, compute[0].replicas   counted from the BMnn_ROLE values
 #   arbiter                                      TOPOLOGY=tna
-#   platform                                     none (sno) or baremetal with VIP_API / VIP_INGRESS
+#   networking.machineNetwork                    one entry per network in MACHINE_NETWORK_CIDR
+#   platform                                     none (sno) or baremetal with VIP_API / VIP_INGRESS,
+#                                                and loadBalancer.type when LOAD_BALANCER=UserManaged
 #   controlPlane.fencing.credentials             TOPOLOGY=tnf, one entry per master
 #   imageDigestSources                           when MIRROR_REGISTRY is set
 #   additionalTrustBundle                        CA_TRUST_BUNDLE_FILE and MIRROR_CA_FILE
@@ -30,8 +32,7 @@ networking:
   clusterNetwork:
     - cidr: ${CLUSTER_NETWORK_CIDR}
       hostPrefix: ${CLUSTER_NETWORK_HOST_PREFIX}
-  machineNetwork:
-    - cidr: ${MACHINE_NETWORK_CIDR}
+  machineNetwork: []
   serviceNetwork:
     - ${SERVICE_NETWORK_CIDR}
 platform: {}

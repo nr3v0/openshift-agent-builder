@@ -56,6 +56,30 @@ hv() { local v="${1}_${2}"; printf '%s' "${!v:-}"; }
 host_role()   { local r; r=$(hv "$1" ROLE); echo "${r:-master}"; }
 host_layout() { local l; l=$(hv "$1" NET_LAYOUT); echo "${l:-${NET_LAYOUT:-}}"; }
 
+# Per-host network values: BMnn_VLAN, BMnn_PREFIX, BMnn_GATEWAY and BMnn_NAMESERVERS replace the
+# cluster-wide MACHINE_VLAN, MACHINE_PREFIX, GATEWAY and NAMESERVERS for one host, so nodes can sit
+# in different networks (one VLAN and subnet per site or zone). Unset, the cluster-wide value holds.
+host_vlan()        { local v; v=$(hv "$1" VLAN);        echo "${v:-${MACHINE_VLAN:-}}"; }
+host_prefix()      { local v; v=$(hv "$1" PREFIX);      echo "${v:-${MACHINE_PREFIX:-}}"; }
+host_gateway()     { local v; v=$(hv "$1" GATEWAY);     echo "${v:-${GATEWAY:-}}"; }
+host_nameservers() { local v; v=$(hv "$1" NAMESERVERS); echo "${v:-${NAMESERVERS:-}}"; }
+
+# ip_in_cidr <ipv4> <cidr> - true when the address is inside the network
+ip_in_cidr() {
+  local a b c d n ip net mask
+  IFS=. read -r a b c d <<<"$1"; ip=$(( (a << 24) | (b << 16) | (c << 8) | d ))
+  n=${2#*/}; IFS=. read -r a b c d <<<"${2%/*}"; net=$(( (a << 24) | (b << 16) | (c << 8) | d ))
+  mask=$(( n == 0 ? 0 : (0xffffffff << (32 - n)) & 0xffffffff ))
+  [ $(( ip & mask )) -eq $(( net & mask )) ]
+}
+# user_lb - true when the cluster is installed behind a load balancer you run (LOAD_BALANCER=UserManaged)
+user_lb() {
+  case "${LOAD_BALANCER:-ClusterManaged}" in
+    UserManaged) return 0 ;; ClusterManaged) return 1 ;;
+    *) die "LOAD_BALANCER must be ClusterManaged or UserManaged, not ${LOAD_BALANCER}" ;;
+  esac
+}
+
 # host_fqdn BM01 - the node's full name: BMnn_HOSTNAME when it already has a domain, otherwise
 # <hostname>.<NODE_DOMAIN>, which defaults to the cluster domain
 host_fqdn() {
@@ -134,7 +158,12 @@ node_ssh() {
   if [ -f "$kh" ]; then o+=(-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$kh")
   else o+=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null); fi
   [ -z "${SSH_PRIVATE_KEY_FILE:-}" ] || o+=(-i "$SSH_PRIVATE_KEY_FILE")
-  ssh "${o[@]}" "core@$a" "$@"
+  # NODE_SSH_OPTS: extra ssh options, split on spaces. The one that matters: when the path to the
+  # nodes drops full-size packets (an MTU mismatch), the default post-quantum key exchange does not
+  # fit in one packet and every login hangs. A small one gets through:
+  #   NODE_SSH_OPTS="-o KexAlgorithms=curve25519-sha256 -o HostKeyAlgorithms=ssh-ed25519"
+  local x=(); read -r -a x <<< "${NODE_SSH_OPTS:-}"
+  ssh "${o[@]}" "${x[@]}" "core@$a" "$@"
 }
 # ssh_pin [BMnn] - start checking host keys (create the file), or forget one node's key so that
 # its next connection records a new one (a node that was reinstalled or replaced)

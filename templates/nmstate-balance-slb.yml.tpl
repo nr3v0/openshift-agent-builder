@@ -19,7 +19,7 @@
 interfaces:
   # -- teardown: the VLAN child before its parent, or NetworkManager can leave a stale
   #    bond0.<vlan> profile behind that fights br-ex for the node address
-  - name: bond0.${MACHINE_VLAN}
+  - name: bond0.${H_VLAN}
     type: vlan
     state: absent
   - name: bond0
@@ -51,7 +51,7 @@ interfaces:
       dhcp: false
       address:
         - ip: ${H_IP}
-          prefix-length: ${MACHINE_PREFIX}
+          prefix-length: ${H_PREFIX}
     ipv6:
       enabled: false
       dhcp: false
@@ -66,11 +66,11 @@ interfaces:
         stp:
           enabled: false
       port:
-        # untagged br-ex traffic becomes VLAN ${MACHINE_VLAN} here
+        # untagged br-ex traffic becomes VLAN ${H_VLAN} here
         - name: patch-phy-to-ex
           vlan:
             mode: access
-            tag: ${MACHINE_VLAN}
+            tag: ${H_VLAN}
         # no vlan: section on purpose - ovs-bond is a trunk and carries every tag
         - name: ovs-bond
           link-aggregation:
@@ -115,7 +115,7 @@ interfaces:
 routes:
   config:
     - destination: 0.0.0.0/0
-      next-hop-address: ${GATEWAY}
+      next-hop-address: ${H_GATEWAY}
       next-hop-interface: br-ex
       table-id: 254
 

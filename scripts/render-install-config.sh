@@ -18,6 +18,12 @@
 # PLATFORM=none overrides baremetal for tna/compact/standard (you then bring your own load balancer);
 # it is rejected for tnf.
 #
+# MACHINE_NETWORK_CIDR may list several networks, separated by spaces: one machineNetwork entry each.
+# LOAD_BALANCER=UserManaged (platform baremetal) sets platform.baremetal.loadBalancer.type: the
+# cluster then runs no keepalived and no haproxy of its own, VIP_API and VIP_INGRESS are the
+# address(es) of your load balancer, and the nodes may be in different networks. See
+# docs/NETWORK-LAYOUTS.md ("Nodes in different networks").
+#
 # Secrets are read here from files and set with yq strenv(), after templating. They never pass
 # through envsubst, need no YAML quoting, and never appear on a command line.
 
@@ -55,17 +61,23 @@ platform="${platform:-baremetal}"
 umask 077
 "$here/render.sh" "$TEMPLATE_DIR/install-config.yaml.tpl" > "$out"
 yq -i ".controlPlane.replicas = $m | .compute[0].replicas = $w" "$out"
+export MACHINE_NETWORK_CIDR="${MACHINE_NETWORK_CIDR:?MACHINE_NETWORK_CIDR is not set}"
+yq -i ".networking.machineNetwork = (strenv(MACHINE_NETWORK_CIDR) | $YQ_LIST | map({\"cidr\": .}))" "$out"
 
 if [ "$TOPOLOGY" = tna ]; then
   yq -i '.arbiter = {"name": "arbiter", "architecture": .controlPlane.architecture, "hyperthreading": "Enabled", "platform": {}, "replicas": 1}' "$out"
 fi
 
+if [ "$platform" != baremetal ] && [ -n "${LOAD_BALANCER:-}" ] && user_lb; then
+  die "LOAD_BALANCER=UserManaged is a setting of platform baremetal; with PLATFORM=none remove it (that platform has no load balancer of its own anyway)"
+fi
 case "$platform" in
   none) yq -i '.platform = {"none": {}}' "$out" ;;
   baremetal)
     : "${VIP_API:?VIP_API is not set (platform baremetal)}" "${VIP_INGRESS:?VIP_INGRESS is not set (platform baremetal)}"
     export VIP_API VIP_INGRESS
-    yq -i '.platform = {"baremetal": {"apiVIPs": [strenv(VIP_API)], "ingressVIPs": [strenv(VIP_INGRESS)]}}' "$out" ;;
+    yq -i '.platform = {"baremetal": {"apiVIPs": [strenv(VIP_API)], "ingressVIPs": [strenv(VIP_INGRESS)]}}' "$out"
+    if user_lb; then yq -i '.platform.baremetal.loadBalancer.type = "UserManaged"' "$out"; fi ;;
   *) die "PLATFORM=$platform is not supported here (baremetal or none)" ;;
 esac
 

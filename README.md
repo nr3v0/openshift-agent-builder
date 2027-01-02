@@ -53,10 +53,12 @@ $EDITOR cluster.env            # every CHANGEME must go
 make validate dns-check        # preflight: files, tools, DNS
 make validate-manifests        # render, check, and let openshift-install judge the result
 make agent-image publish-iso   # build the ISO, copy it to ISO_PUBLISH_DIR
-make bmc-boot-iso NODE=master1 CONFIRM=yes     # per node - or boot them your own way
+make bmc-boot-iso NODE=all CONFIRM=yes         # or NODE=<name> per node - or boot them your own way
 make wait                      # bootstrap-complete, then install-complete; removes the published ISO
 make status
 make day2                      # nmstate, storage, registry, gitops (the DAY2 list)
+
+make cluster CONFIRM=yes       # or: everything from `make install` on in one resumable, timed run
 ```
 
 `make help` lists every target, grouped in this order. `make showconfig` prints the configuration
@@ -68,7 +70,7 @@ the Makefile sees, without reading a secret.
 Makefile                 target graph and order of operations; logic is in scripts/
 defaults.mk              tool defaults, read by the Makefile and by the scripts
 cluster.env.example      reference for every variable
-examples/                working env files: sno, tnf, tna, compact, standard
+examples/                working env files: sno, tnf, tna, compact, compact-multinet, standard
 secrets.env.example      BMC credentials (the real secrets.env is gitignored)
 templates/
   install-config.yaml.tpl, agent-config.yaml.tpl   the parts every cluster shares

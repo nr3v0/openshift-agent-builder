@@ -115,6 +115,33 @@ repository. Status "open" = not changed here yet; "fixed" = changed in the pull 
 | L10 | - | ODF's DRBD setup leaves the image registry on emptyDir | covered: `day2-registry.sh` clears `emptyDir` when it sets PVC or S3 storage | covered |
 | L11 | - | Pruning rendered MachineConfigs strands a node that was installed but never joined | adding nodes is out of scope (docs/ASSUMPTIONS.md) | not applicable |
 
+## Lessons from a rebuild, 2027-01-01
+
+From rebuilding a three-node `slb-vlan` cluster on small machines with USB NICs and KVM-over-IP
+boxes behind a Redfish shim. Status as in the table above; "written, not proven" = the change is
+in the repository and its test is listed in [TODO.md](TODO.md).
+
+| ID | Kind | Lesson | Gap here | Status |
+|---|---|---|---|---|
+| L12 | bug | USB NICs moved to another USB port came back under another kernel name. The balance-slb state names its members by kernel name, so each node ran on one uplink, and NetworkManager gave the renamed NIC a default DHCP profile on the untagged network: a second default route, and the nodes stopped answering on their own addresses from hosts on that network | members were matched by name only; nothing compared the env file with the nodes before an install | written, not proven: `SLB_MEMBER_MATCH=mac` (T18); `make node-check` (run against two nodes) |
+| L13 | bug | Full-size packets were dropped by a small switch between the nodes and the switch the nodes appeared to be on. LLDP named the upstream switch and the same port for every NIC, because the one in between forwards LLDP frames. At MTU 9000 etcd and the API never came up after a cold start, while ping and short ssh commands worked | `mtu-check` proved one bond member per node; nothing pointed at a hidden switch | fixed: `node-check` warns when several NICs report one switch port; `mtu-check MEMBERS=yes` written, not proven (T19) |
+| L14 | doc | On such a path ssh itself fails: the default key exchange does not fit in a standard packet, logins stall, and sshd then refuses the client for minutes. It looks like a dead node | every script used the default ssh options | fixed: `NODE_SSH_OPTS`, TROUBLESHOOTING "Working on a node" |
+| L15 | bug | A Redfish shim in front of a KVM-over-IP box cannot set a one-time boot device, and the firmware boots the disk first, so `bmc-boot-iso` restarted the old system | no way to make an installed node boot the virtual CD without keystrokes on the console | written, not proven: `make wipe-root` (T20) |
+| L16 | design | A rebuild was about fifteen commands typed one after the other, three of them once per node, with the order kept in the operator's head | only a few targets said what came next; BMC targets took one node; no single entry point | fixed: `▶ next:` on every target with `make check-next`; `NODE=all`; `make cluster` written, not proven end to end (T21) |
+
+## Nodes in different networks, 2027-01-01
+
+From preparing a three-node cluster with one node per routed network behind an external HAProxy.
+Verified against `openshift-install` 5.0.1 and the assisted-service commit it pins
+(`f50c5b20c7e1`); nothing here has been through a real install yet ([TODO.md](TODO.md) T22).
+
+| ID | Kind | Lesson | Gap here | Status |
+|---|---|---|---|---|
+| L17 | design | Every network value was cluster-wide (`MACHINE_VLAN`, `MACHINE_PREFIX`, `GATEWAY`, `NAMESERVERS`, one `MACHINE_NETWORK_CIDR`), in the host templates, the balance-slb pivot, `mtu-check` and `discover-live` | `BMnn_VLAN`, `BMnn_PREFIX`, `BMnn_GATEWAY`, `BMnn_NAMESERVERS` replace them per node; `MACHINE_NETWORK_CIDR` takes a list; `check-config.sh` checks addresses against the networks and gateways against subnets | written; rendered and accepted by the installer, not installed |
+| L18 | bug (installer) | `openshift-install agent` 5.0 accepts `platform.baremetal.loadBalancer.type: UserManaged` and drops it: the AgentClusterInstall gets the VIPs but no `spec.loadBalancer` (issue 10108, fixed in 5.1 by PR 10558). The node then registers a cluster with its own load balancer. Managed VIPs outside the first machine network are rejected by the installer, so there is no way to several networks without this | `LOAD_BALANCER=UserManaged`; `scripts/aci-loadbalancer.sh` creates the cluster manifests, sets the field, and `agent create image` reads them back (it keeps the field; host hints, roles and extra manifests survive, checked in the ISO); `scripts/iso-check.sh` refuses an ISO without it | written; proven up to the ISO |
+| L19 | bug (late failure) | With a user-managed load balancer the install service wants each VIP inside one of the machine networks (`VerifyVipWithMachineNetworkList`); the installer does not check it. A balancer in its own network passes the ISO build and fails on the node | the balancer's network is listed in `MACHINE_NETWORK_CIDR`; `check-config.sh` fails otherwise, and allows `VIP_API` = `VIP_INGRESS` only for `UserManaged` | written; not installed |
+| L20 | gap | Nothing labelled nodes, and zones are the point of separate networks | `BMnn_LABELS`, `make node-labels` | written; not run against a cluster |
+
 ## Testing a clone, 2026-12-16
 
 Found while testing a clone at `v0.1.0`; pulled back here.

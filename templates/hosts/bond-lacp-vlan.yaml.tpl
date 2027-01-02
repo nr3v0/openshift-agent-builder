@@ -1,4 +1,4 @@
-  # ${H_ID} ${H_HOSTNAME} (${H_ROLE}) - LACP bond0 (MAC_1 + MAC_2), machine network tagged on bond0.${MACHINE_VLAN}
+  # ${H_ID} ${H_HOSTNAME} (${H_ROLE}) - LACP bond0 (MAC_1 + MAC_2), machine network tagged on bond0.${H_VLAN}
   - hostname: ${H_HOSTNAME}
     role: ${H_ROLE}
     rootDeviceHints:
@@ -41,19 +41,19 @@
             port:
               - ${H_NIC_1}
               - ${H_NIC_2}
-        - name: bond0.${MACHINE_VLAN}
+        - name: bond0.${H_VLAN}
           type: vlan
           state: up
           mtu: ${MACHINE_MTU}
           vlan:
             base-iface: bond0
-            id: ${MACHINE_VLAN}
+            id: ${H_VLAN}
           ipv4:
             enabled: true
             dhcp: false
             address:
               - ip: ${H_IP}
-                prefix-length: ${MACHINE_PREFIX}
+                prefix-length: ${H_PREFIX}
           ipv6: { enabled: false }
       dns-resolver:
         config:
@@ -61,6 +61,6 @@
       routes:
         config:
           - destination: 0.0.0.0/0
-            next-hop-address: ${GATEWAY}
-            next-hop-interface: bond0.${MACHINE_VLAN}
+            next-hop-address: ${H_GATEWAY}
+            next-hop-interface: bond0.${H_VLAN}
             table-id: 254

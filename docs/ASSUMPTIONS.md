@@ -12,8 +12,13 @@ What the builder takes for granted. If one of these is not true for you, expect 
   config) but has not been exercised.
 - **IPv4 single-stack.** IPv6 is switched off on node interfaces. Dual-stack would need a second
   set of network variables, VIP pairs and address blocks in every host layout; it is future work.
-- **One machine network.** All nodes and both VIPs are in `MACHINE_NETWORK_CIDR` with one gateway.
-  Platform `baremetal` requires the VIPs and the control-plane nodes in one layer-2 segment.
+- **One machine network, unless you run the load balancer.** By default all nodes and both VIPs are
+  in `MACHINE_NETWORK_CIDR` with one gateway: platform `baremetal` with its own load balancer needs
+  the VIPs and the control-plane nodes in one layer-2 segment. With `LOAD_BALANCER=UserManaged`
+  (or `PLATFORM=none`) nodes may be in different routed networks, each with its own VLAN, gateway
+  and resolver (`BMnn_VLAN`, `BMnn_GATEWAY`, `BMnn_NAMESERVERS`); see "Nodes in different networks"
+  in [NETWORK-LAYOUTS.md](NETWORK-LAYOUTS.md). Rendered, validated by the installer and built into
+  an ISO; not installed from here yet ([TODO.md](../TODO.md) T22).
 - **At most two uplinks per node are described** for the install. More NICs, storage networks and
   VM bridges are day-2 work (NMState).
 - **Up to 32 hosts**, `BM01` to `BM32`. The limit is `MAX_HOSTS` in `defaults.mk`.

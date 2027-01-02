@@ -12,7 +12,8 @@ The roles in the `BMnn` blocks must agree with it; `make configs` stops if they 
 | `standard` | 3 to 5 | 0 | 2 or more | `baremetal` | yes | one control-plane node (two with five), plus workers |
 
 `PLATFORM=none` may be set for `tna`, `compact` and `standard`: no VIPs are configured and you provide an
-external load balancer for the API and ingress.
+external load balancer for the API and ingress. `LOAD_BALANCER=UserManaged` does the same while keeping
+platform `baremetal`; it is what nodes in different networks need (docs/NETWORK-LAYOUTS.md).
 
 ## sno: single-node OpenShift
 

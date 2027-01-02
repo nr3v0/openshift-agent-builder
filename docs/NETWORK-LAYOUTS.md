@@ -114,6 +114,15 @@ copied back (see "Rebooting nodes on two-node ODF" in DAY2.md).
   and the bond runs on one real uplink until someone notices. `make slb-check` tests exactly this
   on every node. Get the names from `ip -br link` on the installed node (stage 1 is useful for
   that) or from a live boot.
+- **A NIC whose name can change should be matched by MAC: `SLB_MEMBER_MATCH=mac`.** The kernel
+  name of a USB NIC contains the USB port it is plugged into, and a PCI card's name contains its
+  slot. Move the NIC and the name in the state file matches nothing: the bond runs on one member,
+  and NetworkManager gives the renamed NIC a DHCP profile of its own, which can add a second
+  default route. With `mac` the state file names the members `uplink1` and `uplink2` and finds
+  them by `BMnn_MAC_1` / `BMnn_MAC_2` (nmstate `identifier: mac-address`), whatever the kernel
+  calls them. The default stays `name`, so a replaced NIC (a new MAC under the old name) still
+  joins the bond without an env file change; pick the one that fits the hardware.
+  `make node-check` compares names and MACs on the nodes with the env file.
 - **The switch ports must not be in a port-channel.** With a LAG on the switch side, balance-slb
   traffic is black-holed intermittently.
 - **MAC-flap log messages on the switches are expected** when a source rebalances from one uplink
@@ -134,6 +143,72 @@ make slb-check        # bond mode, members enabled, members are physical NICs, b
 
 On a node: `ovs-appctl bond/show ovs-bond` should show `bond_mode: balance-slb` and two members
 with `may_enable: true`.
+
+## Nodes in different networks
+
+A stretched or multi-zone cluster: every node (or group of nodes) in its own routed network, with
+its own VLAN, gateway and resolver. Works with every static layout, including `slb-vlan` and its
+pivot.
+
+```
+MACHINE_NETWORK_CIDR=192.0.2.0/26 192.0.2.64/26 192.0.2.128/26 198.51.100.0/24
+LOAD_BALANCER=UserManaged
+VIP_API=198.51.100.10
+VIP_INGRESS=198.51.100.10
+
+BM01_IP=192.0.2.11
+BM01_VLAN=101
+BM01_GATEWAY=192.0.2.1
+BM01_NAMESERVERS=192.0.2.1
+BM01_LABELS=topology.kubernetes.io/zone=az1
+BM02_IP=192.0.2.75
+BM02_VLAN=102
+BM02_GATEWAY=192.0.2.65
+...
+```
+
+What each part is for, and why:
+
+- **`BMnn_VLAN`, `BMnn_PREFIX`, `BMnn_GATEWAY`, `BMnn_NAMESERVERS`** replace `MACHINE_VLAN`,
+  `MACHINE_PREFIX`, `GATEWAY` and `NAMESERVERS` for one node, in the install config and in the
+  balance-slb pivot file. Leave the cluster-wide `GATEWAY` and `MACHINE_VLAN` unset: a node block
+  that forgets its own then fails to render by name instead of landing in another node's network.
+  `make configs` also checks that every address is inside a listed network and every gateway inside
+  its node's subnet.
+- **`MACHINE_NETWORK_CIDR`** lists every network, separated by spaces.
+- **`LOAD_BALANCER=UserManaged`**. The cluster's own load balancer is a pair of VIPs moved between
+  nodes by keepalived (VRRP), which only works inside one layer-2 segment, so the installer refuses
+  VIPs outside the first machine network. `UserManaged` keeps platform `baremetal` (Redfish host
+  management, the on-node resolver for `api-int`) and drops keepalived and haproxy: a load balancer
+  you run is the only way in. `PLATFORM=none` is the other way to get there; it gives up the
+  bare-metal platform integration.
+- **`VIP_API` / `VIP_INGRESS` are the load balancer's address**, and may be the same one. The
+  nodes' resolver answers `api-int` and `*.apps` with them, so they must be where the balancer
+  really listens.
+- **The load balancer's network goes into `MACHINE_NETWORK_CIDR`** although no node lives there. The
+  install service on the node accepts a user-managed VIP only inside one of the machine networks
+  (assisted-service `VerifyVipWithMachineNetworkList`); `openshift-install` itself does not check
+  this, so without the entry the ISO builds and the install then waits forever on
+  `api vip <address> does not belong to machine-network-cidr`. `make configs` fails on it instead.
+- **`openshift-install` 5.0 drops the setting.** It accepts `loadBalancer.type: UserManaged` in
+  `install-config.yaml` and does not copy it into the AgentClusterInstall that the node registers
+  (openshift/installer issue 10108; fixed in 5.1, AGENT-626). `make agent-image` therefore runs
+  `scripts/aci-loadbalancer.sh` (create the cluster manifests, set `spec.loadBalancer.type`, let
+  `agent create image` read them back) and `scripts/iso-check.sh`, which reads the finished ISO's
+  ignition config and refuses an ISO that does not carry the setting. With a 5.1 installer the
+  first step finds the field already there and changes nothing.
+- **`BMnn_LABELS`** with `make node-labels` (put it first in `DAY2`) labels each node, normally
+  with `topology.kubernetes.io/zone`.
+
+The load balancer has to do what the VIPs did: check each control-plane node with `GET /readyz`
+on 6443 over TLS, forward 6443 and 22623 to the healthy ones, and 80/443 to the nodes whose router
+port answers. During the install the rendezvous host answers on 6443 and 22623 first. It is a
+single point of failure unless you run two.
+
+The networks must route to each other without a firewall between them (etcd 2379-2380, kubelet
+10250, OVN Geneve UDP 6081, and the rest of the node-to-node list in the product documentation),
+with the same MTU everywhere: `make mtu-check` pings each node's own gateway and the other nodes
+with full-size packets.
 
 ## NIC offload quirks (`NIC_TSO_SG_OFF`)
 

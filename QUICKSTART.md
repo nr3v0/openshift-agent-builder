@@ -126,6 +126,16 @@ Boot the machine from it, one of:
 | physical access | `sudo dd if=ocp/agent.x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync` to a USB stick |
 | a PXE server | `make agent-pxe` instead of `agent-image`; see [USAGE.md](USAGE.md) |
 
+With a BMC and a published ISO for every host, steps 5 to 7 are one command. It stops at the
+first stage that fails and continues there when you run it again:
+
+```sh
+make cluster CONFIRM=yes   # build + publish, boot every node, wait, eject, day 2, checks; prints the time per stage
+```
+
+Every target ends by printing `▶ next:` and the command that usually follows, so you can also
+walk through the steps below one at a time.
+
 ## 6. Watch
 
 ```sh

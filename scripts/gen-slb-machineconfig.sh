@@ -9,6 +9,12 @@
 # One file per host inside a per-role MachineConfig: the address differs per node, but a
 # MachineConfig is pool-wide, and a node only reads the file that carries its own name.
 #
+# SLB_MEMBER_MATCH=mac ties the two bond members to BMnn_MAC_1/2 instead of to their kernel names
+# (nmstate "identifier: mac-address"; the profiles are then called uplink1 and uplink2). A NIC whose
+# name changes - a USB NIC moved to another port, a card moved to another slot - stays in the bond.
+# With the default (name) such a NIC drops out of the bond and NetworkManager gives it a DHCP
+# profile of its own. BMnn_NIC_1/2 are still needed: the install-time config and NIC_TSO_SG_OFF use them.
+#
 # SLB_LOCALNET (optional) adds an OVN bridge mapping <name> -> br-phy, for localnet networks
 # (VM VLANs) that should leave through the bond. The default physnet -> br-ex mapping is created
 # by ovn-kubernetes from bridge-uplink and is deliberately not declared.
@@ -42,6 +48,16 @@ for id in $(host_ids); do
   # current 'null'"), rolls the whole pivot back and the node boots without br-ex (docs/TROUBLESHOOTING.md).
   if [ -n "${NIC_TSO_SG_OFF:-}" ] && [ "${MACHINE_MTU:-1500}" -le 1500 ]; then
     tso_sg_off "$f" '.interfaces'
+  fi
+  if [ "${SLB_MEMBER_MATCH:-name}" = mac ]; then
+    for k in 1 2; do
+      [ -n "$(hv "$id" "MAC_$k")" ] || die "gen-slb: SLB_MEMBER_MATCH=mac needs ${id}_MAC_$k"
+      N=$(hv "$id" "NIC_$k") M=$(hv "$id" "MAC_$k") U="uplink$k" yq -i '
+        (.interfaces[] | select(.type == "ethernet" and .name == strenv(N))) |=
+          (.identifier = "mac-address" | .["mac-address"] = (strenv(M) | upcase) | .name = strenv(U)) |
+        (.interfaces[] | select(.type == "ovs-bridge" and .name == "br-phy") | .bridge.port[] | select(.name == "ovs-bond")
+          | .["link-aggregation"].port[] | select(.name == strenv(N)) | .name) = strenv(U)' "$f"
+    done
   fi
   if [ -n "${SLB_LOCALNET:-}" ]; then
     L="$SLB_LOCALNET" yq -i '.ovn."bridge-mappings" = [{"localnet": strenv(L), "bridge": "br-phy", "state": "present"}]' "$f"

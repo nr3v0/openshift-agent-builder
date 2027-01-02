@@ -134,7 +134,12 @@ node_ssh() {
   if [ -f "$kh" ]; then o+=(-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$kh")
   else o+=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null); fi
   [ -z "${SSH_PRIVATE_KEY_FILE:-}" ] || o+=(-i "$SSH_PRIVATE_KEY_FILE")
-  ssh "${o[@]}" "core@$a" "$@"
+  # NODE_SSH_OPTS: extra ssh options, split on spaces. The one that matters: when the path to the
+  # nodes drops full-size packets (an MTU mismatch), the default post-quantum key exchange does not
+  # fit in one packet and every login hangs. A small one gets through:
+  #   NODE_SSH_OPTS="-o KexAlgorithms=curve25519-sha256 -o HostKeyAlgorithms=ssh-ed25519"
+  local x=(); read -r -a x <<< "${NODE_SSH_OPTS:-}"
+  ssh "${o[@]}" "${x[@]}" "core@$a" "$@"
 }
 # ssh_pin [BMnn] - start checking host keys (create the file), or forget one node's key so that
 # its next connection records a new one (a node that was reinstalled or replaced)

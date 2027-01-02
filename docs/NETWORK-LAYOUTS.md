@@ -114,6 +114,15 @@ copied back (see "Rebooting nodes on two-node ODF" in DAY2.md).
   and the bond runs on one real uplink until someone notices. `make slb-check` tests exactly this
   on every node. Get the names from `ip -br link` on the installed node (stage 1 is useful for
   that) or from a live boot.
+- **A NIC whose name can change should be matched by MAC: `SLB_MEMBER_MATCH=mac`.** The kernel
+  name of a USB NIC contains the USB port it is plugged into, and a PCI card's name contains its
+  slot. Move the NIC and the name in the state file matches nothing: the bond runs on one member,
+  and NetworkManager gives the renamed NIC a DHCP profile of its own, which can add a second
+  default route. With `mac` the state file names the members `uplink1` and `uplink2` and finds
+  them by `BMnn_MAC_1` / `BMnn_MAC_2` (nmstate `identifier: mac-address`), whatever the kernel
+  calls them. The default stays `name`, so a replaced NIC (a new MAC under the old name) still
+  joins the bond without an env file change; pick the one that fits the hardware.
+  `make node-check` compares names and MACs on the nodes with the env file.
 - **The switch ports must not be in a port-channel.** With a LAG on the switch side, balance-slb
   traffic is black-holed intermittently.
 - **MAC-flap log messages on the switches are expected** when a source rebalances from one uplink

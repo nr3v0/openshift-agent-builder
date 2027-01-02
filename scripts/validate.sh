@@ -40,6 +40,7 @@ shape MACHINE_VLAN '^[0-9]{1,4}$' "a VLAN id"
 shape MACHINE_MTU '^[0-9]{3,4}$' "an MTU"
 shape MACHINE_PREFIX '^[0-9]{1,2}$' "a prefix length"
 # true|false; Enabled|Disabled are still accepted from env files written before the change
+shape SLB_MEMBER_MATCH '^(name|mac)$' "name or mac"
 shape BMC_CERT_VERIFICATION '^(true|True|TRUE|false|False|FALSE|Enabled|Disabled)$' "true or false"
 ids=$(host_ids | xargs)
 [ -n "$ids" ] || bad "no BMnn_HOSTNAME block in $envfile"

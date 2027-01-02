@@ -9,6 +9,7 @@ BUTANE_SPEC ?= 4.20.0
 STORAGE ?= none
 DAY2 ?= nmstate storage registry gitops
 SLB_PIVOT ?= day2
+SLB_MEMBER_MATCH ?= name
 BMC_CERT_VERIFICATION ?= true
 REGISTRY_STORAGE ?= pvc
 REGISTRY_SIZE ?= 100Gi

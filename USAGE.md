@@ -26,6 +26,10 @@ For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behin
 - **BMC certificates** are verified unless `BMC_CERT_VERIFICATION=false`; give a private CA in
   `BMC_CA_FILE`. Every virtual-media target needs `BMnn_VMEDIA` (`make discover` prints it).
 - **Nothing is cached.** Configs are re-rendered and the ISO rebuilt on every run.
+- **Every target says what comes next.** A target that succeeds ends with `▶ next: ...`, the
+  command that most often follows it (it is printed for the last target on the command line only,
+  not for its prerequisites). The table is the `NEXT_<target>` lines in the Makefile;
+  `make check-next` fails when a target in `make help` has none.
 - **ssh host keys** of the nodes are checked once the install is complete, against
   `ocp/known_hosts` (a key is recorded at the first connection). Before that, and for the
   discovery live ISO, they are not: those systems get a new key at every boot.
@@ -37,7 +41,11 @@ For a first cluster follow [QUICKSTART.md](QUICKSTART.md); for the reasons behin
 |---|---|---|
 | `ENVFILE=<file>` | all | env file to use instead of `cluster.env` |
 | `SECRETS_FILE=<file>` | all | secrets file to use instead of `secrets.env` |
-| `NODE=<hostname\|BMnn>` | `ssh`, `bmc-*`, `discover*`, `fencing-test`, `storage-wipe*` | the host to act on; must be a host of the env file |
+| `NODE=<hostname\|BMnn>` | `ssh`, `bmc-*`, `discover*`, `fencing-test`, `storage-wipe*`, `wipe-root` | the host to act on; must be a host of the env file |
+| `NODE=all` | `bmc-on`, `bmc-off`, `bmc-restart`, `bmc-boot-cd`, `bmc-media-insert`, `bmc-media-eject`, `bmc-boot-iso`, `wipe-root` | every host with a BMC (`wipe-root`: every host). The BMC calls run at the same time, each output line prefixed with the host block |
+| `FROM=<stage>` `RESTART=yes` `REINSTALL=yes` | `cluster` | start at a stage (`build boot wait eject pivot day2 verify`); forget the finished stages; go ahead although the cluster in `ocp/` is running |
+| `MEMBERS=yes` | `mtu-check` | test through each bond member in turn instead of whichever member the bond picks |
+| `NODE_SSH_OPTS="..."` | everything that uses ssh to a node | extra ssh options, e.g. a small key exchange for a path that drops large packets ([TROUBLESHOOTING](docs/TROUBLESHOOTING.md)) |
 | `CONFIRM=yes` | destructive and power targets | go ahead |
 | `FORCE=yes` | `storage-wipe` | also wipe disks that are in use by the kernel or carry LVM, Ceph, MD RAID or DRBD signatures |
 | `KEEP_ISO=yes` | `wait` | do not remove the published ISO after install-complete |
@@ -65,7 +73,8 @@ example `make storage STORAGE=lvms`.
 | `make clients` | downloads `openshift-install`, `oc`, `butane`, `yq` for `RELEASE_VERSION` into `bin/` | internet |
 | `make dns-check` | `api`, `api-int`, a `*.apps` name and every node (A and PTR) against the first of `NAMESERVERS`. Expects the VIPs, or `DNS_API_IP` / `DNS_INGRESS_IP` when a load balancer sits in front of them. A wrong or missing `api`, `api-int` or `*.apps` record fails; node records only warn (⚠). `NODE_DOMAIN` says where the node names live | `dig` |
 | `make nic-check` | from every node over ssh: per physical NIC the driver, speed, MTU, TSO and scatter-gather state, error and drop counters, and transmit watchdogs since boot (any watchdog fails the check) | node addresses, `SSH_PRIVATE_KEY_FILE` |
-| `make mtu-check` | from every node over ssh: full-size, don't-fragment pings (`MACHINE_MTU`) to the gateway and the other nodes. Works on nodes running the agent ISO and on installed nodes | nodes booted, ssh as `core` |
+| `make node-check` | from every node over ssh, read-only: `BMnn_NIC_1/2` exist under that name with `BMnn_MAC_1/2` and have link (a NIC that changed its name is reported with the new one), the root disk hint matches exactly one disk, and the switch port each NIC reports over LLDP. The same port reported by NICs of several hosts means another switch sits in between. Run it before a reinstall | nodes booted, ssh |
+| `make mtu-check` | from every node over ssh: full-size, don't-fragment pings (`MACHINE_MTU`) to the gateway and the other nodes. Works on nodes running the agent ISO and on installed nodes. A bond carries a node's own traffic on one member; `MEMBERS=yes` repeats the pings through each member (moves the bond's traffic to that member for a few seconds, then puts it back) | nodes booted, ssh as `core` |
 
 ## 2. Find out what the hardware is (optional)
 
@@ -146,12 +155,39 @@ mode 700 and gitignored.
 Boot every node from the same ISO within a few minutes of each other.
 
 ```sh
-make bmc-boot-iso NODE=master1 CONFIRM=yes   # insert ISO_URL, one-time CD boot, power on or restart
+make bmc-boot-iso NODE=all CONFIRM=yes       # insert ISO_URL, one-time CD boot, power on or restart (NODE=master1 for one)
 make wait                                    # bootstrap-complete, then install-complete
 ```
 
+Or everything from the build to the checks in one command:
+
+```sh
+make cluster CONFIRM=yes
+```
+
+`make cluster` runs the stages `build` (`make install`), `boot` (`bmc-boot-iso NODE=all`), `wait`,
+`eject` (`bmc-media-eject NODE=all`), `pivot` (`slb-pivot`, only for `slb-vlan` hosts with
+`SLB_PIVOT=day2`), `day2` and `verify` (`status`, `slb-check`, `mtu-check`, `nic-check`,
+`smoke-test`). It prints how long each stage took. A stage that fails stops the run; the same
+command continues at that stage, because every finished stage leaves a marker in
+`tmp/<cluster>/run/`. `FROM=<stage>` starts at a stage (the earlier ones count as done, for when you did them by hand;
+that stage and the later ones run again), `RESTART=yes` starts over, and building
+an ISO by hand (`make agent-image`, `make install`) starts over too: a new ISO is a new cluster.
+When some host has no `BMnn_BMC_ADDRESS` the run stops after `build` and asks you to boot the
+nodes; run it again afterwards. It refuses to start a new run while the cluster in `ocp/` still
+answers, unless `REINSTALL=yes`.
+
+Reinstalling nodes that still boot their old system: a BMC that cannot set a one-time boot device
+(a KVM-over-IP box behind a Redfish shim, for example) leaves the firmware booting the disk.
+`make wipe-root NODE=all CONFIRM=yes` clears the boot loader and partition tables of each node's
+install disk (the one the root disk hint names) over ssh and powers the node off; with nothing
+bootable on the disk the firmware moves on to the virtual CD at the next start. Run
+`make node-check` first: `wipe-root` refuses a node whose hint matches no disk or several.
+
 | Target | Does |
 |---|---|
+| `make cluster CONFIRM=yes` | the whole run, resumable and timed (above) |
+| `make wipe-root NODE=x\|all CONFIRM=yes` | clear the install disk of a node that is to be reinstalled and power it off (above) |
 | `make wait` | waits for both milestones and prints the console URL and where the password is; then removes the published ISO (`KEEP_ISO=yes` keeps it) |
 | `make agent-logs` | follows the installer services on the rendezvous host over ssh; works before an API exists |
 | `make ssh NODE=x` | ssh to the node as `core` |
@@ -174,7 +210,7 @@ For hosts with `BMnn_BMC_ADDRESS`; credentials from `secrets.env`.
 | `make cpus` / `memory` | sockets / DIMMs of every node |
 | `make bmc-media-status` | what is in each virtual CD |
 
-| Acts on `NODE=x` | |
+| Acts on `NODE=x`, or `NODE=all` for every host with a BMC | |
 |---|---|
 | `make bmc-on` | power on |
 | `make bmc-off CONFIRM=yes` | force power off |
